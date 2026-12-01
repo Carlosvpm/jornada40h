@@ -1429,7 +1429,7 @@
     $("#tblFuncoes").innerHTML = "<tbody>" + fs.map(function (f) {
       var n = state.equipe.filter(function (p) { return f.nome && normFuncao(p.funcao) === normFuncao(f.nome); }).length, uso = funcaoEmUso(f);
       return '<tr><td><input type="text" maxlength="40" data-fn="' + esc(f.id) + '" value="' + esc(f.nome) + '" placeholder="nome da função"></td><td class="muted sm">' + n + (n === 1 ? " pessoa" : " pessoas") + "</td>" +
-        '<td><button type="button" class="x" data-fdel="' + esc(f.id) + '"' + (uso ? ' disabled title="Em uso por alguém da equipe ou num horário de pico"' : ' title="Remover"') + ">×</button></td></tr>";
+        '<td><button type="button" class="x' + (uso ? " x-off" : "") + '" data-fdel="' + esc(f.id) + '"' + (uso ? ' title="Em uso: troque a função das pessoas ou dos horários de pico antes"' : ' title="Remover"') + ">×</button></td></tr>";
     }).join("") + "</tbody>";
     var opc = function (sel) { return '<option value="">qualquer função</option>' + fs.filter(function (f) { return f.nome; }).map(function (f) { return '<option value="' + esc(f.id) + '"' + (f.id === sel ? " selected" : "") + ">" + esc(f.nome) + "</option>"; }).join(""); };
     var ps = state.picos || [];
@@ -1643,8 +1643,16 @@
       salvar(); render();
     });
     $("#tblFuncoes").addEventListener("click", function (e) {
-      var b = e.target.closest("[data-fdel]"); if (!b || b.disabled) return;
-      state.funcoes = state.funcoes.filter(function (x) { return x.id !== b.dataset.fdel; });
+      var b = e.target.closest("[data-fdel]"); if (!b) return;
+      var f = state.funcoes.filter(function (x) { return x.id === b.dataset.fdel; })[0]; if (!f) return;
+      if (funcaoEmUso(f)) {
+        var k = normFuncao(f.nome), quem = state.equipe.filter(function (p) { return k && normFuncao(p.funcao) === k; }).map(function (p) { return p.nome; });
+        var picos = (state.picos || []).filter(function (pc) { return pc.funcao === f.id; }).length, partes = [];
+        if (quem.length) partes.push(quem.length > 3 ? quem.length + " pessoas" : quem.join(", "));
+        if (picos) partes.push(picos === 1 ? "1 horário de pico" : picos + " horários de pico");
+        return toast("Não dá para remover \"" + f.nome + "\": em uso por " + partes.join(" e ") + ". Troque a função antes.");
+      }
+      state.funcoes = state.funcoes.filter(function (x) { return x !== f; });
       salvar(); renderCfg();
     });
     $("#btnAddFuncao").addEventListener("click", function () {

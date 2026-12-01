@@ -606,7 +606,8 @@ try {
     await pa.press("#tblFuncoes tr:last-child input[data-fn]", "Enter");
     let s1 = await st();
     ok(s1.funcoes.some(f => f.nome === "Padeiro"), "adicionar função");
-    ok(await pa.isEnabled('#tblFuncoes tr:last-child [data-fdel]') && await pa.isDisabled(`#tblFuncoes [data-fdel="${s1.funcoes.find(f => f.nome === "caixa").id}"]`), "remover só função sem uso");
+    await pa.click(`#tblFuncoes [data-fdel="${s1.funcoes.find(f => f.nome === "caixa").id}"]`);
+    ok((await st()).funcoes.some(f => f.nome === "caixa") && /em uso por/.test(await pa.textContent("#toast")), "função em uso: não remove e explica");
     await pa.click('#tblFuncoes tr:last-child [data-fdel]');
     s1 = await st();
     ok(!s1.funcoes.some(f => f.nome === "Padeiro"), "função sem uso removida");

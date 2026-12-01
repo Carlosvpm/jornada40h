@@ -127,6 +127,8 @@ a { color: inherit; }
 .b.danger { background: var(--red); color: #fff; }
 .x { background: none; border: 0; color: var(--faint); cursor: pointer; font-size: 18px; padding: 4px 8px; border-radius: 6px; }
 .x:hover { color: var(--red); background: var(--red-soft); }
+.x.x-off { opacity: .35; cursor: not-allowed; }
+.x.x-off:hover { color: var(--faint); background: none; }
 
 .wrap { padding: 28px 32px 40px; width: 100%; box-sizing: border-box; }
 
