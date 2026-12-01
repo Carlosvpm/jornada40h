@@ -56,7 +56,7 @@ try {
       await page.goto(BASE + pagina + "?utm_source=teste&utm_content=e2e");
       const largura = await page.evaluate(() => document.documentElement.scrollWidth);
       ok(largura <= 390, "sem rolagem horizontal no celular (" + largura + "px)");
-      if (pagina === "/") ok(await page.locator("#exBoard .b-row").count() > 3, "escala de exemplo renderizada pelo motor");
+      if (pagina !== "/b/") ok(await page.locator("#exBoard .b-row").count() > 3, "escala de exemplo renderizada pelo motor");
 
       await page.locator('input[name=tipo][value="' + c.tipo + '"]').check({ force: true });
       if (await page.locator("#simult").isHidden()) await page.locator("#calc button[type=submit], #calc .btn").first().click().catch(() => {});
@@ -71,7 +71,7 @@ try {
       await page.exposeFunction("__rec", args => ev.push(args));
       await page.evaluate(() => { window.fbq = function () { window.__rec(JSON.parse(JSON.stringify([...arguments]))); }; });
 
-      if (pagina === "/") {
+      if (pagina !== "/b/") {
         // a4: só a manchete é grátis; custos, saídas e a escala além da 1ª linha ficam bloqueados e sem número real no DOM
         ok(/42h|dezembro/.test(await page.locator("#resStage").innerText()), "mostra quando a mudança chega (dezembro/42h)");
         ok(!/R\$\s?\d/.test(res), "manchete grátis sem valores em R$");
@@ -106,14 +106,14 @@ try {
         if (!c.semWhats) await page.fill("#whats", "98999999999");
         await page.fill("#email", "teste@exemplo.com");
         await page.locator("#gateBtn").click();
-        if (pagina === "/") await page.waitForSelector("#thanks:not([hidden])"); else await page.waitForSelector("#offer:not([hidden])");
+        if (pagina !== "/b/") await page.waitForSelector("#thanks:not([hidden])"); else await page.waitForSelector("#offer:not([hidden])");
         await page.waitForTimeout(200);
         ok(!!lead && lead.email === "teste@exemplo.com" && lead.utm_source === "teste", "lead enviado ao webhook com UTMs");
         ok(!!lead && "horas_descobertas_semana" in lead && "custo_contratar_mes" in lead && "variante" in lead, "lead com campos da planilha e variante (" + (lead && lead.variante) + ")");
         ok(!!lead && (c.semWhats ? lead.whatsapp === "" : lead.whatsapp === "98999999999"), "campo whatsapp " + (c.semWhats ? "vazio (opcional)" : "enviado"));
         ok(!!lead && lead.checkout_url && lead.checkout_url.includes("xftQB3Y"), "lead leva o checkout novo");
-        if (pagina === "/") {
-          ok(lead.variante === "a5" || lead.variante === "a5sp", "variante do teste A/B no lead (" + lead.variante + ")");
+        if (pagina !== "/b/") {
+          ok(pagina === "/v1/" ? lead.variante === "v1" : (lead.variante === "a5" || lead.variante === "a5sp"), "variante no lead (" + lead.variante + ")");
           ok(/diagnóstico foi para teste@exemplo.com/.test(await page.locator("#thanks").innerText()), "agradecimento com o e-mail");
           const best = await page.locator("#bestSlot").innerText();
           ok(/A mais barata para você:/.test(best) && /R\$\s?\d/.test(best) && await page.locator("#lkAlt").isHidden(), "cadastro libera a opção mais barata com valor (" + best.split("\n")[0] + ")");
@@ -127,7 +127,7 @@ try {
       const largura2 = await page.evaluate(() => document.documentElement.scrollWidth);
       ok(largura2 <= 390, "sem rolagem horizontal depois do resultado (" + largura2 + "px)");
 
-      await page.locator(pagina === "/" ? "#unlockBtn" : "#offer .checkout").click();
+      await page.locator(pagina !== "/b/" ? "#unlockBtn" : "#offer .checkout").click();
       await page.waitForTimeout(800);
       const comEmail = !c.direto;
       ok(!!checkout && checkout.includes("xftQB3Y") && checkout.includes("utm_source=teste") &&
@@ -152,6 +152,39 @@ try {
     const heroTxt = await page.locator(".hero").innerText();
     ok(/Sua escala 5x2 pronta/.test(heroTxt) && /R\$\s47,90/.test(heroTxt) && /R\$\s77/.test(heroTxt) && /garantia de 7 dias/i.test(heroTxt), "hero mostra o produto, R$ 47,90 (de R$ 77) e garantia");
     ok(await page.locator(".hero #card").count() === 0, "calculadora fora do hero");
+    await ctx.close();
+  }
+  // /v1/: página sem diagnóstico (dores → como funciona → IA → oferta); todos os botões levam à oferta e o checkout leva UTMs e a variante
+  {
+    console.log("/v1/");
+    const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, reducedMotion: "reduce" });
+    const page = await ctx.newPage();
+    const erros = [];
+    let checkout = null;
+    page.on("pageerror", e => erros.push(e.message));
+    await page.route("https://connect.facebook.net/**", r => r.fulfill({ status: 200, contentType: "text/javascript", body: "" }));
+    await page.route("**/painel/api/ev", r => r.fulfill({ status: 204 }));
+    await page.route("https://pay.kiwify.com.br/**", async r => { checkout = r.request().url(); await r.fulfill({ status: 200, body: "checkout" }); });
+    await page.goto(BASE + "/v1/?utm_source=teste&utm_content=e2e");
+    const largura = await page.evaluate(() => document.documentElement.scrollWidth);
+    ok(largura <= 390, "sem rolagem horizontal no celular (" + largura + "px)");
+    ok(await page.locator("#exBoard .b-row").count() > 3, "escala de exemplo renderizada pelo motor");
+    ok(await page.locator("#calculadora, #calc").count() === 0, "sem a seção de diagnóstico");
+    ok(await page.locator('a[href="#card"], a[href="#calculadora"]').count() === 0, "nenhum link para o diagnóstico removido");
+    ok(await page.locator("#problema .pain").count() === 3 && await page.locator("#solucao .how li").count() === 3, "3 dores e 3 passos");
+    const ordem = await page.evaluate(() => ["problema", "solucao", "ia", "quem", "oferta"].map(id => document.getElementById(id).getBoundingClientRect().top));
+    ok(ordem.every((v, i) => i === 0 || v > ordem[i - 1]), "ordem: problema → solução → IA → quem fez → oferta");
+    const heroV2 = await page.locator(".hero").innerText();
+    ok(/12x de R\$\s8,15/.test(heroV2) && /R\$\s97,90 à vista/.test(heroV2), "topo mostra 12x de R$ 8,15 ou R$ 97,90 à vista");
+    ok(/R\$\s8,15/.test(await page.locator(".pricebox .parc").innerText()), "oferta destaca a parcela");
+    await page.locator("#heroCta").click();
+    await page.waitForTimeout(900);
+    const topo = await page.locator("#oferta").evaluate(el => el.getBoundingClientRect().top);
+    ok(Math.abs(topo) < 200, "botão do topo leva à oferta (" + Math.round(topo) + "px)");
+    await page.locator("#offerMain .checkout").click();
+    await page.waitForTimeout(600);
+    ok(!!checkout && checkout.includes("Mb8ikxb") && checkout.includes("utm_source=teste") && checkout.includes("sck=v1"), "checkout Kiwify com UTMs e variante v1");
+    ok(erros.length === 0, "sem erros de JavaScript" + (erros.length ? ": " + erros.join(" | ") : ""));
     await ctx.close();
   }
   // Teste A/B (a5 × a5sp): cada variante mostra ou tira a seção do painel, e os eventos vão para /painel/api/ev

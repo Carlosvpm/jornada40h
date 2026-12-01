@@ -12,6 +12,7 @@ Micro-SaaS para pequenos negócios se adaptarem ao fim da escala 6x1 (jornada 44
 site/              → o que a Netlify publica (raiz do site)
   index.html       → LP variante A (calculadora + oferta)
   b/index.html     → LP variante B ("estilo startup"), utm_term=lp-b
+  v1/index.html    → LP de vendas v1 (só venda, sem acesso ao painel; noindex; variante "v1"; pixel 1511605137532191; checkout Kiwify Mb8ikxb). VSL em img/vsl/, fotos em img/especialistas/ e img/ia/
   obrigado.html    → briefing pós-compra (recebe ?name&email&phone&order_id)
   app/             → dashboard da escala (entregável pago): grade editável 42h/40h, custos, alertas CLT, PDF e planilha; dados só no aparelho e no link #d=…
   privacidade.html → política LGPD
