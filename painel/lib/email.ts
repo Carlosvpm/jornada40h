@@ -1,6 +1,8 @@
 import { CODIGO_MIN } from "./auth";
 
 const SITE = process.env.PUBLIC_URL || "https://jornada40h.com.br";
+// Caixa do dono: responde os clientes e recebe os avisos (novo briefing).
+export const EMAIL_CONTATO = process.env.EMAIL_CONTATO || "calculadora40h@gmail.com";
 
 // Mesmas cores da LP (site/index.html). E-mail é tabela + estilo inline: é o que Gmail/Outlook respeitam.
 const C = { bg: "#080B11", card: "#121722", campo: "#0A0E15", linha: "#232A3A", texto: "#EEF1F6", suave: "#98A2B5", ouro: "#E6B84A", ouroEsc: "#1B1405" };
@@ -138,13 +140,18 @@ async function enviar(email: string, assunto: string, html: string, text: string
     body: JSON.stringify({
       from: process.env.EMAIL_FROM || "Jornada 40h <acesso@jornada40h.com.br>",
       to: [email],
-      reply_to: "calculadora40h@gmail.com",
+      reply_to: EMAIL_CONTATO,
       subject: assunto,
       html,
       text,
     }),
   });
   if (!r.ok) throw new Error(`Resend ${r.status}: ${(await r.text()).slice(0, 200)}`);
+}
+
+// Aviso interno para o dono (texto puro; o HTML é o mesmo texto em <pre>).
+export async function enviarAviso(assunto: string, texto: string): Promise<void> {
+  await enviar(EMAIL_CONTATO, assunto, `<pre style="${SANS}font-size:14px;line-height:1.55;white-space:pre-wrap">${esc(texto)}</pre>`, texto);
 }
 
 export async function enviarAcesso(email: string, nome: string, notas: string[] = []): Promise<void> {

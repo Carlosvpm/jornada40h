@@ -732,6 +732,69 @@ try {
     await pa.close();
   }
 
+  console.log("27. painel: conta sem escala abre o briefing inicial");
+  {
+    const pb = await (await browser.newContext({ viewport: { width: 390, height: 844 } })).newPage();
+    const eb = []; pb.on("pageerror", e => eb.push(e.message));
+    await pb.addInitScript(() => {
+      window.J40H_PAINEL = { api: "/painel/api/escala", ia: null, recarga: "", sair: "/painel/api/logout", login: "/painel/login", usuario: { nome: "Rita Dona", email: "rita@exemplo.com" } };
+      try { localStorage.setItem("j40h:vista", "pessoa"); } catch (e) {}
+    });
+    const puts = [];
+    await pb.route("**/painel/api/escala", async r => {
+      if (r.request().method() === "PUT") { puts.push(JSON.parse(r.request().postData())); return r.fulfill({ status: 200, contentType: "application/json", body: '{"ok":true}' }); }
+      return r.fulfill({ status: 200, contentType: "application/json", body: '{"estado":null,"atualizadoEm":null}' });
+    });
+    await pb.goto(BASE + "/app/");
+    await pb.waitForSelector("#dlgOb[open]");
+    ok(await pb.inputValue("#obForm [name=nome]") === "Rita Dona", "briefing: nome vem da conta");
+    ok(await pb.evaluate(() => !window.__j40h.state), "briefing: não carrega o exemplo antes de escolher");
+    await pb.keyboard.press("Escape");
+    ok(await pb.evaluate(() => document.querySelector("#dlgOb").open), "briefing: Esc não fecha");
+    await pb.click("#obOk");
+    ok(!(await pb.isHidden("#obErr")), "briefing: pede o nome do negócio");
+    await pb.fill("#obForm [name=whatsapp]", "(98) 98888-7777");
+    await pb.fill("#obForm [name=negocio]", "Mercadinho Sol");
+    await pb.selectOption("#obForm [name=tipo]", "Mercado");
+    await pb.fill("#obForm [name=cidade]", "São Luís / MA");
+    await pb.click("#obOk");
+    ok(/Passo 2 de 4/.test(await pb.textContent("#obPasso")), "briefing: passo 2");
+    ok(await pb.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth && document.querySelector("#dlgOb").scrollWidth <= document.querySelector("#dlgOb").clientWidth), "briefing: sem rolagem lateral em 390 px");
+    await pb.check("#obForm [name=aberto_dom]");
+    await pb.selectOption("#obForm [name=fecha_dom]", "12:00");
+    await pb.click("#obOk");
+    await pb.fill("#obForm [name=equipe]", "Lia · caixa · não pode domingo\nMauro · repositor\nNina · caixa");
+    await pb.fill("#obForm [name=pico]", "sábado de manhã");
+    await pb.fill("#obForm [name=salario_medio]", "1.900");
+    await pb.click("#obOk");
+    ok(/Passo 4 de 4/.test(await pb.textContent("#obPasso")), "briefing: passo 4");
+    await pb.selectOption("#obForm [name=preferencia]", "meio_periodo");
+    await pb.fill("#obForm [name=observacoes]", "Fecha no Natal.");
+    await pb.click("#obOk");
+    await pb.waitForSelector("#grid button.cell");
+    ok(await pb.evaluate(() => !document.querySelector("#dlgOb").open), "briefing: fecha depois de montar");
+    ok(await pb.textContent("#tNegocio") === "Mercadinho Sol", "briefing: nome do negócio no topo");
+    const nomes = await pb.$$eval("#grid tbody tr", trs => trs.map(t => t.textContent).join(" "));
+    ok(["Lia", "Mauro", "Nina"].every(n => nomes.includes(n)), "briefing: equipe do briefing na grade");
+    const st = await pb.evaluate(() => window.__j40h.state);
+    ok(st.custos.salario === 1900 && st.funcionamento.dom && st.funcionamento.dom.fecha === "12:00" && st.equipe[0].funcao === "caixa", "briefing: salário, domingo e função no estado");
+    const put = puts[0] || {};
+    ok(puts.length >= 1 && put.estado && Array.isArray(put.estado.equipe) && put.estado.negocio.nome === "Mercadinho Sol", "briefing: PUT leva o estado");
+    ok(put.briefing && put.briefing.whatsapp === "(98) 98888-7777" && put.briefing.preferencia === "meio_periodo" && /Mauro/.test(put.briefing.equipe) && put.briefing.nome === "Rita Dona", "briefing: PUT leva o briefing");
+    ok(/briefing/.test(await pb.textContent("#toast")), "briefing: toast da escala montada");
+    ok(!eb.length, "sem erro de JavaScript (27)" + (eb.length ? ": " + eb.join(" | ") : ""));
+
+    const pc = await (await browser.newContext()).newPage();
+    await pc.addInitScript(() => { window.J40H_PAINEL = { api: "/painel/api/escala", ia: null, recarga: "", sair: "", login: "/painel/login", usuario: { nome: "", email: "x@exemplo.com" } }; });
+    await pc.route("**/painel/api/escala", r => r.fulfill({ status: 200, contentType: "application/json", body: r.request().method() === "PUT" ? '{"ok":true}' : '{"estado":null}' }));
+    await pc.goto(BASE + "/app/");
+    await pc.waitForSelector("#dlgOb[open]");
+    await pc.click("#obExemplo");
+    await pc.waitForSelector("#grid tbody tr");
+    ok(/Exemplo carregado/.test(await pc.textContent("#toast")), "briefing: 'começar com um exemplo' carrega o exemplo");
+    await pb.close(); await pc.close();
+  }
+
   ok(!erros.length, "sem erro de JavaScript" + (erros.length ? ": " + erros.join(" | ") : ""));
 } finally {
   await browser.close();

@@ -352,6 +352,71 @@
   </form>
 </dialog>
 
+<dialog id="dlgOb" class="dlg-ob" aria-labelledby="obTit">
+  <form id="obForm" novalidate>
+    <h3 id="obTit">Vamos montar a sua escala</h3>
+    <p class="muted sm ob-sub">Responda o que souber. Se não tiver o número exato, coloque o mais próximo: dá para mudar tudo depois.</p>
+    <div class="ob-prog" aria-hidden="true"><span id="obBarra"></span></div>
+    <p class="ob-passo muted sm" id="obPasso">Passo 1 de 4</p>
+
+    <fieldset class="ob-sec" data-passo="1">
+      <legend>Seus dados</legend>
+      <div class="row2">
+        <label>Seu nome<input type="text" name="nome" autocomplete="name"></label>
+        <label>WhatsApp (com DDD)<input type="tel" name="whatsapp" inputmode="tel" placeholder="(98) 99999-9999" autocomplete="tel"></label>
+      </div>
+      <label>Nome do negócio<input type="text" name="negocio" required placeholder="Ex.: Padaria Pão Quente"></label>
+      <div class="row2">
+        <label>Tipo de negócio
+          <select name="tipo"><option>Padaria</option><option>Restaurante ou lanchonete</option><option>Loja</option><option>Mercado</option><option>Farmácia</option><option>Salão ou barbearia</option><option>Outro</option></select></label>
+        <label>Cidade / UF<input type="text" name="cidade" placeholder="Ex.: São Luís / MA"></label>
+      </div>
+    </fieldset>
+
+    <fieldset class="ob-sec" data-passo="2" hidden>
+      <legend>Horário de funcionamento</legend>
+      <div class="ob-dias">
+        <div class="ob-dia ob-dia-h muted"><span>Dia</span><span>Abre</span><span>Fecha</span><span>Pessoas</span></div>
+        <div id="obDias"></div>
+      </div>
+      <p class="muted sm">Desmarque o dia em que não abre. "Pessoas" = quantos funcionários precisam estar juntos nesse dia. Se varia, use o maior número e explique nas observações.</p>
+    </fieldset>
+
+    <fieldset class="ob-sec" data-passo="3" hidden>
+      <legend>Sua equipe</legend>
+      <label>Funcionários (um por linha: nome · função · restrição, se tiver)
+        <textarea name="equipe" required rows="5" placeholder="Ana · atendente · não pode domingo (igreja)&#10;Bruno · caixa · estuda à noite, só até 17h&#10;Carla · padeira · sem restrição"></textarea>
+        <small>Pode usar só o primeiro nome. Inclua você e sócios se também trabalham na escala.</small></label>
+      <div class="row2">
+        <label>Dias de pico (mais movimento)<input type="text" name="pico" placeholder="Ex.: sexta à noite e sábado de manhã"></label>
+        <label>Salário médio (R$)<input type="number" name="salario_medio" inputmode="numeric" placeholder="1800"></label>
+      </div>
+    </fieldset>
+
+    <fieldset class="ob-sec" data-passo="4" hidden>
+      <legend>Se faltar gente</legend>
+      <label>Como você prefere resolver?
+        <select name="preferencia">
+          <option value="minimo_contratacao">Contratar o mínimo possível (ajustar escala e horários)</option>
+          <option value="contratar">Contratar quem precisar para manter tudo igual</option>
+          <option value="reduzir">Reduzir horário em dias fracos</option>
+          <option value="meio_periodo">Contratar meio período / fim de semana</option>
+        </select></label>
+      <label>Observações (feriados, revezamento de almoço, pessoas que não podem trabalhar juntas etc.)
+        <textarea name="observacoes" rows="4"></textarea></label>
+      <p class="muted sm">Seus dados ficam só na sua conta e servem para montar e ajustar a sua escala. <a href="/privacidade.html" target="_blank" rel="noopener">Privacidade</a></p>
+    </fieldset>
+
+    <p class="ob-err" id="obErr" role="alert" hidden></p>
+    <div class="dlg-acts ob-acts">
+      <button class="b ghost" type="button" id="obVoltar" hidden>Voltar</button>
+      <span class="sp"></span>
+      <button class="b" type="submit" id="obOk">Continuar</button>
+    </div>
+    <p class="ob-ex"><button type="button" class="ob-link" id="obExemplo">Prefiro começar com um exemplo</button></p>
+  </form>
+</dialog>
+
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 <script src="../js/escala.js"></script>

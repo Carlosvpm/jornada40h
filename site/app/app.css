@@ -662,3 +662,30 @@ dialog h3 { margin: 0 0 14px; text-transform: none; letter-spacing: -.01em; colo
 .kpi.kpi-pulsa { animation: kpiPulsa .9s ease-out both; }
 @keyframes kpiPulsa { 0% { transform: translateY(0); } 30% { transform: translateY(-3px); box-shadow: 0 8px 22px rgba(230,184,74,.25); border-color: var(--gold); } 100% { transform: translateY(0); } }
 #tblPicos .noite:not([hidden]) { display: block; margin-top: 4px; }
+
+/* Briefing inicial no painel (conta sem escala) */
+dialog.dlg-ob { width: min(620px, calc(100vw - 16px)); max-height: calc(100dvh - 16px); overflow-y: auto; padding: 22px 22px 16px; }
+.dlg-ob h3 { margin-bottom: 6px; font-size: 19px; }
+.dlg-ob .ob-sub { margin: 0 0 14px; line-height: 1.45; }
+.ob-prog { height: 6px; border-radius: 99px; background: var(--line); overflow: hidden; }
+.ob-prog span { display: block; height: 100%; width: 25%; background: var(--gold); border-radius: 99px; transition: width .25s ease; }
+.ob-passo { margin: 6px 0 14px; }
+.ob-sec { border: 0; padding: 0; margin: 0; min-width: 0; }
+.ob-sec legend { padding: 0; margin-bottom: 12px; font-size: 15px; font-weight: 700; color: var(--text); }
+.ob-sec > label, .ob-sec .row2 { margin-bottom: 12px; }
+.ob-sec > p { margin: 8px 0 0; line-height: 1.45; }
+.ob-sec input[type=tel] { display: block; width: 100%; margin-top: 6px; background: var(--card); color: var(--text); border: 1px solid var(--line-2); border-radius: 9px; padding: 9px 11px; font: 500 14px var(--sans); box-shadow: var(--shadow); }
+.ob-sec textarea { display: block; width: 100%; margin-top: 6px; resize: vertical; min-height: 84px; background: var(--card); color: var(--text); border: 1px solid var(--line-2); border-radius: 9px; padding: 9px 11px; font: 500 14px/1.5 var(--sans); box-shadow: var(--shadow); }
+.ob-sec textarea:focus { outline: 2px solid var(--gold); border-color: transparent; }
+.ob-sec .ob-bad { outline: 2px solid var(--red); border-color: transparent; }
+.ob-dia { display: grid; grid-template-columns: 66px minmax(0, 1fr) minmax(0, 1fr) 62px; gap: 6px; align-items: center; margin-bottom: 6px; }
+.ob-dia-h { font-size: 11.5px; font-weight: 600; }
+.ob-dia .chk { margin: 0; font-size: 13px; font-weight: 600; gap: 6px; }
+.ob-dia select, .ob-dia input[type=number] { margin-top: 0; padding: 7px 6px; font-size: 13.5px; min-width: 0; }
+.ob-dia.fechado select, .ob-dia.fechado input[type=number] { opacity: .4; }
+.ob-err { color: var(--red); font-size: 13px; font-weight: 600; margin: 10px 0 0; }
+.ob-acts { margin-top: 16px; }
+.ob-ex { text-align: center; margin: 12px 0 0; }
+.ob-link { background: none; border: 0; padding: 4px; color: var(--muted); font: 500 12.5px var(--sans); text-decoration: underline; cursor: pointer; }
+.ob-link:hover { color: var(--text); }
+@media (max-width: 560px) { dialog.dlg-ob { padding: 18px 16px 14px; } }

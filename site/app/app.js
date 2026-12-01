@@ -2916,16 +2916,129 @@
     dlg.showModal();
   }
 
-  function iniciar(s, novo) {
+  // briefing: escala montada agora pelo briefing inicial (já salva na conta): sem revisão nem toast de exemplo.
+  function iniciar(s, novo, briefing) {
     state = s;
     ligar();
     renderCfg();
     render();
     if (!state.intervalo) setTimeout(abrirAlmoco, 300);
-    else if (PAINEL && !novo) setTimeout(abrirRevisao, 300);
+    else if (PAINEL && !novo && !briefing) setTimeout(abrirRevisao, 300);
     if (novo || !PAINEL) salvar();
     else $("#tSalvo").textContent = "salvo na sua conta";
     if (novo) { $("#cfg").open = true; toast("Exemplo carregado. Troque pelos dados do seu negócio no fim da página."); }
+    if (briefing) { $("#cfg").open = true; toast("Escala montada a partir do seu briefing. Revise a configuração no fim da página."); }
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Briefing inicial (painel, conta ainda sem escala)                  */
+  /* ------------------------------------------------------------------ */
+
+  // "1.621", "R$ 1.621,50", "1621" → número (mesma regra de dinheiro_ em apps-script/Code.gs).
+  function dinheiro(v) {
+    var t = String(v == null ? "" : v).replace(/[^\d.,]/g, "");
+    if (t.indexOf(",") >= 0) t = t.replace(/\./g, "").replace(",", ".");
+    else if (/^\d{1,3}(\.\d{3})+$/.test(t)) t = t.replace(/\./g, "");
+    return Number(t) || 0;
+  }
+
+  // Porte de estadoDoBriefing_ (apps-script/Code.gs): mesmos campos de site/obrigado.html.
+  function estadoDoBriefing(p) {
+    var funcionamento = {};
+    DIAS.forEach(function (d) {
+      funcionamento[d] = p["aberto_" + d] === "sim" && p["abre_" + d] && p["fecha_" + d]
+        ? { abre: String(p["abre_" + d]), fecha: String(p["fecha_" + d]), pessoas: Math.max(1, Math.round(Number(p["pessoas_" + d]) || 1)) }
+        : null;
+    });
+    // "Ana · atendente · não pode domingo": nome e função; a restrição fica no caso (memória da IA).
+    var equipe = String(p.equipe || "").split(/\r?\n/).map(function (l) { return l.trim(); }).filter(Boolean).slice(0, 40).map(function (l, i) {
+      var partes = l.split(/\s*[·•|;]\s*|\s+[-–—]\s+|\s*,\s*/).filter(Boolean);
+      return { id: "p" + i, nome: String(partes[0] || "Pessoa " + (i + 1)).slice(0, 40), funcao: String(partes[1] || "").slice(0, 40) };
+    });
+    var sal = dinheiro(p.salario_medio);
+    return {
+      negocio: { nome: String(p.negocio || "").slice(0, 80), tipo: String(p.tipo || "").slice(0, 60) },
+      funcionamento: funcionamento,
+      equipe: equipe.length ? equipe : [{ id: "p0", nome: "Pessoa 1", funcao: "" }],
+      custos: { salario: sal >= 100 ? sal : 1800, encargos: 1.7, he: 50 },
+      versao: "42", semana: "A"
+    };
+  }
+
+  function abrirBriefing() {
+    var dlg = $("#dlgOb"), form = $("#obForm"), passo = 1, TOTAL = 4, enviando = false;
+    var opts = "";
+    for (var m = 0; m < 1440; m += 30) opts += '<option value="' + hhmm(m) + '">' + hhmm(m) + "</option>";
+    $("#obDias").innerHTML = DIAS.map(function (d) {
+      return '<div class="ob-dia" data-dia="' + d + '"><label class="chk"><input type="checkbox" name="aberto_' + d + '"' + (d === "dom" ? "" : " checked") + "> " + esc(NOME_DIA[d].slice(0, 3)) + "</label>" +
+        '<select name="abre_' + d + '" aria-label="Abre ' + esc(NOME_DIA[d]) + '">' + opts + "</select>" +
+        '<select name="fecha_' + d + '" aria-label="Fecha ' + esc(NOME_DIA[d]) + '">' + opts + "</select>" +
+        '<input type="number" name="pessoas_' + d + '" min="1" max="99" value="2" inputmode="numeric" aria-label="Pessoas ' + esc(NOME_DIA[d]) + '"></div>';
+    }).join("");
+    Array.prototype.forEach.call(document.querySelectorAll("#obDias .ob-dia"), function (row) {
+      var d = row.dataset.dia, chk = row.querySelector("input[type=checkbox]");
+      row.querySelector('[name="abre_' + d + '"]').value = "07:00";
+      row.querySelector('[name="fecha_' + d + '"]').value = d === "sab" ? "14:00" : "19:00";
+      var upd = function () { Array.prototype.forEach.call(row.querySelectorAll("select,input[type=number]"), function (e) { e.disabled = !chk.checked; }); row.classList.toggle("fechado", !chk.checked); };
+      chk.addEventListener("change", upd); upd();
+    });
+    if (PAINEL.usuario && PAINEL.usuario.nome) form.nome.value = PAINEL.usuario.nome;
+
+    var erro = function (msg, campo) {
+      $("#obErr").textContent = msg; $("#obErr").hidden = !msg;
+      if (campo) { campo.classList.add("ob-bad"); campo.focus(); campo.addEventListener("input", function () { campo.classList.remove("ob-bad"); }, { once: true }); }
+    };
+    var mostrar = function (n) {
+      passo = n; erro("");
+      Array.prototype.forEach.call(form.querySelectorAll(".ob-sec"), function (f) { f.hidden = Number(f.dataset.passo) !== n; });
+      $("#obBarra").style.width = (n / TOTAL * 100) + "%";
+      $("#obPasso").textContent = "Passo " + n + " de " + TOTAL;
+      $("#obVoltar").hidden = n === 1;
+      $("#obOk").textContent = n === TOTAL ? "Montar minha escala" : "Continuar";
+      dlg.scrollTop = 0;
+    };
+    var valido = function (n) {
+      if (n === 1 && !form.negocio.value.trim()) { erro("Escreva o nome do negócio.", form.negocio); return false; }
+      if (n === 2 && !form.querySelector("#obDias input[type=checkbox]:checked")) { erro("Marque pelo menos um dia aberto."); return false; }
+      if (n === 3 && !form.equipe.value.trim()) { erro("Escreva a equipe, uma pessoa por linha.", form.equipe); return false; }
+      return true;
+    };
+
+    $("#obVoltar").onclick = function () { if (passo > 1) mostrar(passo - 1); };
+    $("#obExemplo").onclick = function () {
+      if (enviando) return;
+      dlg.close("exemplo");
+      iniciar(estadoExemplo(), true);
+    };
+    // Esc não fecha: precisa escolher (montar pelo briefing ou começar com o exemplo).
+    dlg.addEventListener("cancel", function (e) { e.preventDefault(); });
+    form.onsubmit = function (e) {
+      e.preventDefault();
+      if (enviando || !valido(passo)) return;
+      if (passo < TOTAL) { mostrar(passo + 1); return; }
+      for (var i = 1; i < TOTAL; i++) if (!valido(i)) { mostrar(i); valido(i); return; }
+      var p = {};
+      ["nome", "whatsapp", "negocio", "tipo", "cidade", "equipe", "pico", "salario_medio", "preferencia", "observacoes"].forEach(function (k) { p[k] = String(form[k].value || "").trim(); });
+      DIAS.forEach(function (d) {
+        p["aberto_" + d] = form["aberto_" + d].checked ? "sim" : "não";
+        p["abre_" + d] = form["abre_" + d].value; p["fecha_" + d] = form["fecha_" + d].value; p["pessoas_" + d] = form["pessoas_" + d].value;
+      });
+      var s = normalizar(estadoDoBriefing(p));
+      var briefing = { nome: p.nome, whatsapp: p.whatsapp, cidade: p.cidade, tipo: p.tipo, equipe: p.equipe, pico: p.pico, preferencia: p.preferencia, observacoes: p.observacoes };
+      enviando = true; $("#obOk").disabled = true; $("#obOk").textContent = "Montando…"; erro("");
+      var falhou = function (msg) { enviando = false; $("#obOk").disabled = false; $("#obOk").textContent = "Montar minha escala"; erro(msg); };
+      fetch(PAINEL.api, { method: "PUT", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ estado: s, briefing: briefing }) })
+        .then(function (r) {
+          if (r.status === 401) { location.href = PAINEL.login; return; }
+          if (!r.ok) { falhou("Não foi possível salvar. Tente de novo."); return; }
+          enviando = false;
+          dlg.close("briefing");
+          iniciar(s, false, true);
+        })
+        .catch(function () { falhou("Sem conexão. Confira a internet e tente de novo."); });
+    };
+    mostrar(1);
+    dlg.showModal();
   }
 
   if (PAINEL) {
@@ -2934,7 +3047,7 @@
         if (r.status === 401) { location.href = PAINEL.login; throw new Error("sessão"); }
         return r.json();
       })
-      .then(function (d) { iniciar(d.estado ? normalizar(d.estado) : estadoExemplo(), !d.estado); })
+      .then(function (d) { if (d.estado) iniciar(normalizar(d.estado), false); else abrirBriefing(); })
       .catch(function (e) { if (e.message !== "sessão") toast("Não foi possível abrir sua escala. Recarregue a página."); });
   } else {
     state = carregar();
