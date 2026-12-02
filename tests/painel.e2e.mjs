@@ -499,11 +499,38 @@ try {
   console.log("9. contas isoladas e link antigo de convite");
   const ctx2 = await browser.newContext();
   const q = await ctx2.newPage();
-  await liberar("outro@exemplo.com");
+  await liberar("outro@exemplo.com", { estado: { ...estado, negocio: { nome: "Outra Loja", tipo: "Loja" } } });
   await entrarPelaTela(q, "outro@exemplo.com");
   ok(await q.textContent("#tNegocio") !== "Padaria Exemplo", "outra conta não vê a escala da primeira");
   await q.goto(BASE + "/painel/convite/qualquer-token");
   ok(/^\/painel(\/login)?\/?$/.test(new URL(q.url()).pathname), "link de convite antigo leva ao painel/login");
+
+  console.log("9b. restrições do briefing pela IA (sem crédito, só na conta sem escala)");
+  {
+    ok((await post("/painel/api/ia/briefing", { estado, briefing: { equipe: "Ana" } })).status === 401, "briefing da IA sem sessão → 401");
+    const cb = await (await browser.newContext()).newPage();
+    await liberar("briefing@exemplo.com");
+    await cb.goto(BASE + "/painel/login");
+    await cb.fill("input[name=email]", "briefing@exemplo.com");
+    const antes = ultimoCodigo("briefing@exemplo.com");
+    await cb.click("button[type=submit]");
+    await cb.waitForSelector("input[name=codigo]");
+    await espera(() => ultimoCodigo("briefing@exemplo.com") && ultimoCodigo("briefing@exemplo.com") !== antes);
+    await cb.fill("input[name=codigo]", ultimoCodigo("briefing@exemplo.com"));
+    await cb.click("button[type=submit]");
+    await cb.waitForSelector("#dlgOb[open]", { timeout: 15000 });
+    const saldoB = () => db.prepare("SELECT COALESCE(SUM(m.delta),0) AS s FROM usuarios u LEFT JOIN creditos_mov m ON m.usuario_id = u.id WHERE u.email = ?").get("briefing@exemplo.com").s;
+    const s0 = saldoB();
+    const chama = () => cb.evaluate(e => fetch("/painel/api/ia/briefing", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ estado: e, briefing: { equipe: "Ana · atendente · não pode sábado", observacoes: "" } }) }).then(async r => ({ status: r.status, corpo: await r.json() })), estado);
+    const r1 = await chama();
+    ok(r1.status === 200 && Array.isArray(r1.corpo.equipe) && r1.corpo.equipe.length === estado.equipe.length && Array.isArray(r1.corpo.aplicado) && Array.isArray(r1.corpo.naoAplicado),
+      "briefing da IA devolve equipe, aplicado e naoAplicado: " + JSON.stringify(r1).slice(0, 300));
+    ok(saldoB() === s0, "briefing da IA não gasta crédito");
+    await cb.evaluate(e => fetch("/painel/api/escala", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ estado: e }) }), estado);
+    ok((await chama()).status === 409, "conta que já tem escala → 409");
+    await cb.close();
+  }
 
   console.log("10. celular");
   const m = await browser.newPage({ viewport: { width: 390, height: 844 } });

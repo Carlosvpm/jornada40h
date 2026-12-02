@@ -737,13 +737,19 @@ try {
     const pb = await (await browser.newContext({ viewport: { width: 390, height: 844 } })).newPage();
     const eb = []; pb.on("pageerror", e => eb.push(e.message));
     await pb.addInitScript(() => {
-      window.J40H_PAINEL = { api: "/painel/api/escala", ia: null, recarga: "", sair: "/painel/api/logout", login: "/painel/login", usuario: { nome: "Rita Dona", email: "rita@exemplo.com" } };
+      window.J40H_PAINEL = { api: "/painel/api/escala", ia: "/painel/api/ia", recarga: "", sair: "/painel/api/logout", login: "/painel/login", usuario: { nome: "Rita Dona", email: "rita@exemplo.com" } };
       try { localStorage.setItem("j40h:vista", "pessoa"); } catch (e) {}
     });
     const puts = [];
     await pb.route("**/painel/api/escala", async r => {
       if (r.request().method() === "PUT") { puts.push(JSON.parse(r.request().postData())); return r.fulfill({ status: 200, contentType: "application/json", body: '{"ok":true}' }); }
       return r.fulfill({ status: 200, contentType: "application/json", body: '{"estado":null,"atualizadoEm":null}' });
+    });
+    const iaBr = [];
+    await pb.route("**/painel/api/ia/briefing", async r => {
+      const c = JSON.parse(r.request().postData()); iaBr.push(c);
+      const equipe = c.estado.equipe.map((p, i) => ({ ...p, naoPode: i === 0 ? ["dom"] : [], folgaFixa: "", naoFolgaCom: [], horas: 0, horasDia: 0, sexo: i === 0 ? "M" : p.sexo }));
+      return r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ equipe, aplicado: ["Lia não trabalha domingo"], naoAplicado: ["Fecha no Natal: feriado não entra na escala semanal"] }) });
     });
     await pb.goto(BASE + "/app/");
     await pb.waitForSelector("#dlgOb[open]");
@@ -787,11 +793,31 @@ try {
     const st = await pb.evaluate(() => window.__j40h.state);
     ok(st.custos.salario === 1900 && st.funcionamento.dom && st.funcionamento.dom.fecha === "12:00" && st.equipe[0].funcao === "caixa", "briefing: salário, domingo e função no estado");
     ok(JSON.stringify(st.equipe.map(p => p.sexo)) === '["F","M","F"]', "briefing: sexo escolhido vai para a equipe: " + JSON.stringify(st.equipe.map(p => p.sexo)));
+    ok(iaBr.length === 1 && /não pode domingo/.test(iaBr[0].briefing.equipe) && /Natal/.test(iaBr[0].briefing.observacoes), "briefing: manda equipe e observações para a IA");
+    ok(JSON.stringify(st.equipe[0].naoPode) === '["dom"]', "briefing: restrição lida pela IA vai para a equipe: " + JSON.stringify(st.equipe[0].naoPode));
+    const alB = await pb.textContent("#alertas");
+    ok(/Do seu briefing aplicamos: Lia não trabalha domingo/.test(alB) && /Não consegui aplicar do briefing: Fecha no Natal/.test(alB), "briefing: avisos do que foi e do que não foi aplicado: " + alB.slice(0, 300));
+    ok(puts.length >= 1 && JSON.stringify((puts[puts.length - 1].estado.equipe[0] || {}).naoPode) === '["dom"]', "briefing: escala salva já com a restrição");
     const put = puts[0] || {};
     ok(puts.length >= 1 && put.estado && Array.isArray(put.estado.equipe) && put.estado.negocio.nome === "Mercadinho Sol", "briefing: PUT leva o estado");
     ok(put.briefing && put.briefing.whatsapp === "(98) 98888-7777" && put.briefing.preferencia === "meio_periodo" && /Mauro/.test(put.briefing.equipe) && put.briefing.nome === "Rita Dona", "briefing: PUT leva o briefing");
     ok(/briefing/.test(await pb.textContent("#toast")), "briefing: toast da escala montada");
     ok(!eb.length, "sem erro de JavaScript (27)" + (eb.length ? ": " + eb.join(" | ") : ""));
+
+    const pd = await (await browser.newContext()).newPage();
+    await pd.addInitScript(() => { window.J40H_PAINEL = { api: "/painel/api/escala", ia: "/painel/api/ia", recarga: "", sair: "", login: "/painel/login", usuario: { nome: "Rui", email: "rui@exemplo.com" } }; try { localStorage.setItem("j40h:vista", "pessoa"); } catch (e) {} });
+    await pd.route("**/painel/api/escala", r => r.fulfill({ status: 200, contentType: "application/json", body: r.request().method() === "PUT" ? '{"ok":true}' : '{"estado":null}' }));
+    await pd.route("**/painel/api/ia/briefing", r => r.fulfill({ status: 502, contentType: "application/json", body: '{"erro":"A IA não respondeu agora."}' }));
+    await pd.goto(BASE + "/app/");
+    await pd.waitForSelector("#dlgOb[open]");
+    await pd.fill("#obForm [name=negocio]", "Loja Rui");
+    await pd.click("#obOk"); await pd.click("#obOk");
+    await pd.fill("#obForm [name=equipe]", "Rui · caixa · só sábado");
+    await pd.check("#obSexos [name=sexo_0][value=M]");
+    await pd.click("#obOk"); await pd.click("#obOk");
+    await pd.waitForSelector("#grid button.cell");
+    ok(/restrições do briefing não foram aplicadas/.test(await pd.textContent("#alertas")), "briefing: IA fora do ar monta a escala e avisa");
+    await pd.close();
 
     const pc = await (await browser.newContext()).newPage();
     await pc.addInitScript(() => { window.J40H_PAINEL = { api: "/painel/api/escala", ia: null, recarga: "", sair: "", login: "/painel/login", usuario: { nome: "", email: "x@exemplo.com" } }; });

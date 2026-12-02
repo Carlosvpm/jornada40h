@@ -1428,6 +1428,12 @@
       return NOME_DIA[d].toLowerCase() + " tem " + calc.trabalhandoNoDia[d] + " pessoas para " + pessoasNecessarias(state, d) + " necessárias";
     }).join(", ") + ". A equipe comporta folga extra ou férias sem contratar.") + "</li>");
     textosHorasDiferentes(state, calc).forEach(function (t) { li.push("<li>" + esc(t) + "</li>"); });
+    var ba = state.briefingAplicado;
+    if (ba) {
+      if (ba.falhou) li.push("<li>" + esc("As restrições do briefing não foram aplicadas automaticamente (dias que não pode, folgas, quem não folga junto). Confira cada pessoa em Equipe, no fim da página.") + "</li>");
+      if (ba.aplicado && ba.aplicado.length) li.push("<li>" + esc("Do seu briefing aplicamos: " + ba.aplicado.join("; ") + ". Confira em Equipe.") + "</li>");
+      if (ba.naoAplicado && ba.naoAplicado.length) li.push("<li>" + esc("Não consegui aplicar do briefing: " + ba.naoAplicado.join("; ") + ".") + "</li>");
+    }
     $("#alertas").innerHTML = citar(li.join(""));
   }
 
@@ -3030,6 +3036,25 @@
     };
   }
 
+  // Restrições que a IA leu do briefing: só os campos de restrição, por id (nome, função e sexo ficam como o dono marcou).
+  function aplicarBriefingIA(s, ia) {
+    var ok = ia && Array.isArray(ia.equipe);
+    if (ok) {
+      var porId = {}; ia.equipe.forEach(function (q) { if (q && q.id) porId[q.id] = q; });
+      s.equipe.forEach(function (p) {
+        var q = porId[p.id]; if (!q) return;
+        p.naoPode = Array.isArray(q.naoPode) ? q.naoPode.slice() : [];
+        p.folgaFixa = DIAS.indexOf(q.folgaFixa) >= 0 ? q.folgaFixa : "";
+        p.naoFolgaCom = Array.isArray(q.naoFolgaCom) ? q.naoFolgaCom.slice() : [];
+        p.horas = Number(q.horas) > 0 ? q.horas : null;
+        p.horasDia = Number(q.horasDia) > 0 ? q.horasDia : null;
+      });
+    }
+    s.briefingAplicado = { aplicado: ok && Array.isArray(ia.aplicado) ? ia.aplicado.slice(0, 30) : [], naoAplicado: ok && Array.isArray(ia.naoAplicado) ? ia.naoAplicado.slice(0, 30) : [], falhou: !ok };
+    s.escalas = null;
+    normalizar(s);
+  }
+
   function abrirBriefing() {
     var dlg = $("#dlgOb"), form = $("#obForm"), passo = 1, TOTAL = 4, enviando = false;
     var opts = "";
@@ -3115,6 +3140,14 @@
       var briefing = { nome: p.nome, whatsapp: p.whatsapp, cidade: p.cidade, tipo: p.tipo, equipe: p.equipe, pico: p.pico, preferencia: p.preferencia, observacoes: p.observacoes };
       enviando = true; $("#obOk").disabled = true; $("#obOk").textContent = "Montando…"; erro("");
       var falhou = function (msg) { enviando = false; $("#obOk").disabled = false; $("#obOk").textContent = "Montar minha escala"; erro(msg); };
+      // A IA lê as restrições escritas (texto livre) e devolve a equipe com os campos preenchidos; se falhar, a escala
+      // sai sem elas e o aviso pede para conferir a equipe.
+      (PAINEL.ia
+        ? fetch(PAINEL.ia + "/briefing", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ estado: { negocio: s.negocio, funcionamento: s.funcionamento, equipe: s.equipe, custos: s.custos }, briefing: briefing }) })
+          .then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; })
+        : Promise.resolve(null))
+        .then(function (ia) { aplicarBriefingIA(s, ia); salvarBriefing(); });
+      function salvarBriefing() {
       fetch(PAINEL.api, { method: "PUT", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ estado: s, briefing: briefing }) })
         .then(function (r) {
           if (r.status === 401) { location.href = PAINEL.login; return; }
@@ -3124,6 +3157,7 @@
           iniciar(s, false, true);
         })
         .catch(function () { falhou("Sem conexão. Confira a internet e tente de novo."); });
+      }
     };
     mostrar(1);
     dlg.showModal();
