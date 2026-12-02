@@ -680,6 +680,12 @@ dialog.dlg-ob { width: min(620px, calc(100vw - 16px)); max-height: calc(100dvh -
 .ob-sec .ob-bad { outline: 2px solid var(--red); border-color: transparent; }
 .ob-dia { display: grid; grid-template-columns: 66px minmax(0, 1fr) minmax(0, 1fr) 62px; gap: 6px; align-items: center; margin-bottom: 6px; }
 .ob-dia-h { font-size: 11.5px; font-weight: 600; }
+.ob-sexos { margin: 4px 0 10px; }
+.ob-sexos p { margin: 0 0 6px; }
+.ob-sexo { display: flex; align-items: center; gap: 10px; padding: 4px 0; border-bottom: 1px solid var(--line, #eee); font-size: 14px; }
+.ob-sexo b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.ob-sexo label { display: inline-flex; align-items: center; gap: 4px; margin: 0; font-weight: 500; }
+.ob-sexo.ob-bad b { color: #b42318; }
 .ob-dia .chk { margin: 0; font-size: 13px; font-weight: 600; gap: 6px; }
 .ob-dia select, .ob-dia input[type=number] { margin-top: 0; padding: 7px 6px; font-size: 13.5px; min-width: 0; }
 .ob-dia.fechado select, .ob-dia.fechado input[type=number] { opacity: .4; }

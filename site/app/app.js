@@ -2997,6 +2997,14 @@
     return Number(t) || 0;
   }
 
+  // Linhas da equipe do briefing ("Ana · atendente · não pode domingo"): nome e função; linha vazia não conta.
+  function linhasEquipe(texto) {
+    return String(texto || "").split(/\r?\n/).map(function (l) { return l.trim(); }).filter(Boolean).slice(0, 40).map(function (l, i) {
+      var partes = l.split(/\s*[·•|;]\s*|\s+[-–—]\s+|\s*,\s*/).filter(Boolean);
+      return { nome: String(partes[0] || "Pessoa " + (i + 1)).slice(0, 40), funcao: String(partes[1] || "").slice(0, 40) };
+    });
+  }
+
   // Porte de estadoDoBriefing_ (apps-script/Code.gs): mesmos campos de site/obrigado.html.
   function estadoDoBriefing(p) {
     var funcionamento = {};
@@ -3006,9 +3014,11 @@
         : null;
     });
     // "Ana · atendente · não pode domingo": nome e função; a restrição fica no caso (memória da IA).
-    var equipe = String(p.equipe || "").split(/\r?\n/).map(function (l) { return l.trim(); }).filter(Boolean).slice(0, 40).map(function (l, i) {
-      var partes = l.split(/\s*[·•|;]\s*|\s+[-–—]\s+|\s*,\s*/).filter(Boolean);
-      return { id: "p" + i, nome: String(partes[0] || "Pessoa " + (i + 1)).slice(0, 40), funcao: String(partes[1] || "").slice(0, 40) };
+    var sexos = p.sexos || [];
+    var equipe = linhasEquipe(p.equipe).map(function (x, i) {
+      var q = { id: "p" + i, nome: x.nome, funcao: x.funcao };
+      if (sexos[i] === "F" || sexos[i] === "M") q.sexo = sexos[i];
+      return q;
     });
     var sal = dinheiro(p.salario_medio);
     return {
@@ -3038,6 +3048,23 @@
       chk.addEventListener("change", upd); upd();
     });
     if (PAINEL.usuario && PAINEL.usuario.nome) form.nome.value = PAINEL.usuario.nome;
+    // Sexo de cada pessoa (escolha do dono, nunca deduzido pelo nome): mantém o que já foi marcado por nome.
+    var sexoDe = {};
+    var lerSexos = function () { return linhasEquipe(form.equipe.value).map(function (x, i) { var r = form.querySelector('[name="sexo_' + i + '"]:checked'); return r ? r.value : ""; }); };
+    var desenharSexos = function () {
+      Array.prototype.forEach.call(form.querySelectorAll("#obSexosLista .ob-sexo"), function (row) {
+        var r = row.querySelector("input:checked"); if (r) sexoDe[row.dataset.nome] = r.value;
+      });
+      var ls = linhasEquipe(form.equipe.value);
+      $("#obSexos").hidden = !ls.length;
+      $("#obSexosLista").innerHTML = ls.map(function (x, i) {
+        var v = sexoDe[x.nome] || "";
+        return '<div class="ob-sexo" data-nome="' + esc(x.nome) + '"><b>' + esc(x.nome) + "</b>" +
+          ["F", "M"].map(function (s) { return '<label><input type="radio" name="sexo_' + i + '" value="' + s + '"' + (v === s ? " checked" : "") + "> " + (s === "F" ? "Mulher" : "Homem") + "</label>"; }).join("") + "</div>";
+      }).join("");
+    };
+    form.equipe.addEventListener("input", desenharSexos);
+    desenharSexos();
 
     var erro = function (msg, campo) {
       $("#obErr").textContent = msg; $("#obErr").hidden = !msg;
@@ -3056,6 +3083,11 @@
       if (n === 1 && !form.negocio.value.trim()) { erro("Escreva o nome do negócio.", form.negocio); return false; }
       if (n === 2 && !form.querySelector("#obDias input[type=checkbox]:checked")) { erro("Marque pelo menos um dia aberto."); return false; }
       if (n === 3 && !form.equipe.value.trim()) { erro("Escreva a equipe, uma pessoa por linha.", form.equipe); return false; }
+      if (n === 3) {
+        var falta = lerSexos().map(function (x, i) { return x ? -1 : i; }).filter(function (i) { return i >= 0; });
+        Array.prototype.forEach.call(form.querySelectorAll("#obSexosLista .ob-sexo"), function (row, i) { row.classList.toggle("ob-bad", falta.indexOf(i) >= 0); });
+        if (falta.length) { erro("Marque o sexo de cada pessoa da equipe."); return false; }
+      }
       return true;
     };
 
@@ -3074,6 +3106,7 @@
       for (var i = 1; i < TOTAL; i++) if (!valido(i)) { mostrar(i); valido(i); return; }
       var p = {};
       ["nome", "whatsapp", "negocio", "tipo", "cidade", "equipe", "pico", "salario_medio", "preferencia", "observacoes"].forEach(function (k) { p[k] = String(form[k].value || "").trim(); });
+      p.sexos = lerSexos();
       DIAS.forEach(function (d) {
         p["aberto_" + d] = form["aberto_" + d].checked ? "sim" : "não";
         p["abre_" + d] = form["abre_" + d].value; p["fecha_" + d] = form["fecha_" + d].value; p["pessoas_" + d] = form["pessoas_" + d].value;

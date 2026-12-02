@@ -763,9 +763,17 @@ try {
     await pb.check("#obForm [name=aberto_dom]");
     await pb.selectOption("#obForm [name=fecha_dom]", "12:00");
     await pb.click("#obOk");
-    await pb.fill("#obForm [name=equipe]", "Lia · caixa · não pode domingo\nMauro · repositor\nNina · caixa");
+    await pb.fill("#obForm [name=equipe]", "Lia · caixa · não pode domingo\n\nMauro · repositor\nNina · caixa");
     await pb.fill("#obForm [name=pico]", "sábado de manhã");
     await pb.fill("#obForm [name=salario_medio]", "1.900");
+    const sexNomes = await pb.$$eval("#obSexos .ob-sexo b", bs => bs.map(b => b.textContent));
+    ok(JSON.stringify(sexNomes) === '["Lia","Mauro","Nina"]', "briefing: uma linha de sexo por pessoa: " + JSON.stringify(sexNomes));
+    await pb.click("#obOk");
+    ok(/sexo/i.test(await pb.textContent("#obErr")) && /Passo 3 de 4/.test(await pb.textContent("#obPasso")), "briefing: pede o sexo de todos");
+    await pb.check("#obSexos [name=sexo_0][value=F]");
+    await pb.check("#obSexos [name=sexo_1][value=M]");
+    await pb.check("#obSexos [name=sexo_2][value=F]");
+    ok(await pb.evaluate(() => document.querySelector("#dlgOb").scrollWidth <= document.querySelector("#dlgOb").clientWidth), "briefing: lista de sexo sem rolagem lateral em 390 px");
     await pb.click("#obOk");
     ok(/Passo 4 de 4/.test(await pb.textContent("#obPasso")), "briefing: passo 4");
     await pb.selectOption("#obForm [name=preferencia]", "meio_periodo");
@@ -778,6 +786,7 @@ try {
     ok(["Lia", "Mauro", "Nina"].every(n => nomes.includes(n)), "briefing: equipe do briefing na grade");
     const st = await pb.evaluate(() => window.__j40h.state);
     ok(st.custos.salario === 1900 && st.funcionamento.dom && st.funcionamento.dom.fecha === "12:00" && st.equipe[0].funcao === "caixa", "briefing: salário, domingo e função no estado");
+    ok(JSON.stringify(st.equipe.map(p => p.sexo)) === '["F","M","F"]', "briefing: sexo escolhido vai para a equipe: " + JSON.stringify(st.equipe.map(p => p.sexo)));
     const put = puts[0] || {};
     ok(puts.length >= 1 && put.estado && Array.isArray(put.estado.equipe) && put.estado.negocio.nome === "Mercadinho Sol", "briefing: PUT leva o estado");
     ok(put.briefing && put.briefing.whatsapp === "(98) 98888-7777" && put.briefing.preferencia === "meio_periodo" && /Mauro/.test(put.briefing.equipe) && put.briefing.nome === "Rita Dona", "briefing: PUT leva o briefing");

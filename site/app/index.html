@@ -387,6 +387,10 @@
       <label>Funcionários (um por linha: nome · função · restrição, se tiver)
         <textarea name="equipe" required rows="5" placeholder="Ana · atendente · não pode domingo (igreja)&#10;Bruno · caixa · estuda à noite, só até 17h&#10;Carla · padeira · sem restrição"></textarea>
         <small>Pode usar só o primeiro nome. Inclua você e sócios se também trabalham na escala.</small></label>
+      <div class="ob-sexos" id="obSexos" hidden>
+        <p class="sm"><b>Sexo de cada pessoa</b> <span class="muted">(para a regra da folga no domingo da mulher, CLT, art. 386)</span></p>
+        <div id="obSexosLista"></div>
+      </div>
       <div class="row2">
         <label>Dias de pico (mais movimento)<input type="text" name="pico" placeholder="Ex.: sexta à noite e sábado de manhã"></label>
         <label>Salário médio (R$)<input type="number" name="salario_medio" inputmode="numeric" placeholder="1800"></label>
