@@ -795,6 +795,34 @@ try {
     await pb.close(); await pc.close();
   }
 
+  console.log("28. integral não fica de reserva: horas iguais");
+  {
+    const r28 = await page.evaluate(() => {
+      const J = window.__j40h, D = ["seg", "ter", "qua", "qui", "sex", "sab", "dom"];
+      // Lanchonete fictícia: 9 pessoas, 17h–23h todo dia, 5 por dia na semana e 6 no fim de semana (sobram turnos).
+      const f = {};
+      D.forEach(d => { f[d] = { abre: "17:00", fecha: "23:00", pessoas: d === "sab" || d === "dom" ? 6 : 5 }; });
+      const base = extra => J.normalizar({ negocio: { nome: "Lanchonete Teste", tipo: "Restaurante ou lanchonete" }, funcionamento: f,
+        custos: { salario: 1816, encargos: 1.7, he: 50 }, versao: "42", semana: "A", intervalo: "fora", intervaloMin: 60,
+        equipe: Array.from({ length: 9 }, (_, i) => Object.assign({ id: "p" + i, nome: "Pessoa " + (i + 1), funcao: "" }, extra && extra[i] || {})) });
+      const out = { livres: [], horas: {}, naoPode: null };
+      const s = base();
+      J.gerarTudo(s);
+      ["42", "40"].forEach(v => ["A", "B"].forEach(w => {
+        const g = s.escalas[v][w];
+        Object.keys(g).forEach(id => D.forEach(d => { if (g[id][d].tipo === "livre") out.livres.push(v + w + id + d); }));
+        out.horas[v + w] = J.calcular(s, v, w).pessoas.map(p => Math.round(p.horas * 100) / 100);
+      }));
+      const s2 = base({ 0: { naoPode: ["seg"] } });
+      J.gerarTudo(s2);
+      out.naoPode = ["42", "40"].flatMap(v => ["A", "B"].map(w => s2.escalas[v][w].p0.seg.tipo));
+      return out;
+    });
+    ok(!r28.livres.length, "nenhum integral de reserva" + (r28.livres.length ? ": " + r28.livres.slice(0, 4).join(", ") : ""));
+    ok(Object.values(r28.horas).every(h => Math.max(...h) - Math.min(...h) < 0.01), "integrais com as mesmas horas: " + JSON.stringify(r28.horas));
+    ok(r28.naoPode.every(t => t !== "turno"), "reserva não vira turno em dia que a pessoa não pode: " + JSON.stringify(r28.naoPode));
+  }
+
   ok(!erros.length, "sem erro de JavaScript" + (erros.length ? ": " + erros.join(" | ") : ""));
 } finally {
   await browser.close();

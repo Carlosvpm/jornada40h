@@ -364,6 +364,7 @@
     // Almoço de quem é tempo integral antes: o meio período entra nos buracos que sobram, inclusive na hora do almoço.
     marcarAlmocos(s, g, integrais.map(function (p) { return p.id; }));
     cobrirComReserva(s, v, g, integrais);
+    preencherReservas(s, v, g, integrais);
     encaixarParciais(s, v, g, sem);
     marcarAlmocos(s, g, s.equipe.filter(function (p) { return parcial(p, v); }).map(function (p) { return p.id; }));
     return g;
@@ -471,6 +472,40 @@
         var ini = melhor ? melhor.t : meio;
         c.almoco = hhmm(ini % 1440);
         for (var w = ini; w < ini + L; w += 30) { n[w] = (n[w] || 0) - 1; if (k && nf[k]) nf[k][w] = (nf[k][w] || 0) - 1; }
+      });
+    });
+  }
+
+  // Tempo integral não fica de reserva: horas iguais entre os colegas. O dia livre vira o turno que cai onde há
+  // menos gente, sem ferir folga fixa, "não pode", 11 h de descanso nem o limite da semana. Se nada couber, fica
+  // livre e o aviso "Horas diferentes" explica.
+  function preencherReservas(s, v, g, integrais) {
+    var dias = montarDias(s.funcionamento, regrasMotor(s, v));
+    var gente = function (d, a, t) {
+      var n = 0;
+      Object.keys(g).forEach(function (id) { var c = g[id][d]; if (c && c.tipo === "turno" && presencas(c, s, a).some(function (y) { return y[0] <= t && t < y[1]; })) n++; });
+      return n;
+    };
+    DIAS.forEach(function (d, i) {
+      var dia = dias[d]; if (!dia || !dia.aberto) return;
+      integrais.forEach(function (p) {
+        var lin = g[p.id]; if (!lin || !lin[d] || lin[d].tipo !== "livre") return;
+        if (p.folgaFixa === d || (p.naoPode || []).indexOf(d) >= 0) return;
+        var h = 0; DIAS.forEach(function (x) { if (lin[x] && lin[x].tipo === "turno") h += trab(lin[x], s); });
+        var base = jornadaPropria(p, v) ? turnosProprios(dia.abre, dia.fecha, Math.round(Number(p.horasDia) * 60), fora(s), imin(s)) : dia.turnos;
+        var melhor = null;
+        base.forEach(function (t, k) {
+          var c = { tipo: "turno", inicio: hhmm(t.inicio % 1440), fim: hhmm(t.fim % 1440), rotulo: t.rotulo };
+          if (h + trab(c, s) > limiteSemana(p, v) + 1e-9) return;
+          if (descanso(lin[DIAS[i - 1]], c) < INTERJORNADA_MIN || descanso(c, lin[DIAS[i + 1]]) < INTERJORNADA_MIN) return;
+          var fx = faixaTurno(c, dia.abre), soma = 0, n = 0;
+          for (var b = fx[0]; b < fx[1]; b += 30) { soma += gente(d, dia.abre, b); n++; }
+          var media = n ? soma / n : 0;
+          if (!melhor || media < melhor.media - 1e-9 || (Math.abs(media - melhor.media) < 1e-9 && trab(c, s) > melhor.h)) melhor = { c: c, media: media, h: trab(c, s) };
+        });
+        if (!melhor) return;
+        lin[d] = melhor.c;
+        marcarAlmocos(s, g, [p.id]);
       });
     });
   }
