@@ -748,7 +748,7 @@ try {
     const iaBr = [];
     await pb.route("**/painel/api/ia/briefing", async r => {
       const c = JSON.parse(r.request().postData()); iaBr.push(c);
-      const equipe = c.estado.equipe.map((p, i) => ({ ...p, naoPode: i === 0 ? ["dom"] : [], folgaFixa: "", naoFolgaCom: [], horas: 0, horasDia: 0, sexo: i === 0 ? "M" : p.sexo }));
+      const equipe = c.estado.equipe.map((p, i) => ({ ...p, naoPode: i === 0 ? ["dom"] : [], folgaFixa: "", naoFolgaCom: i === 0 ? ["Nina"] : [], horas: 0, horasDia: 0, sexo: i === 0 ? "M" : p.sexo }));
       return r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ equipe, aplicado: ["Lia não trabalha domingo"], naoAplicado: ["Fecha no Natal: feriado não entra na escala semanal"] }) });
     });
     await pb.goto(BASE + "/app/");
@@ -795,6 +795,7 @@ try {
     ok(JSON.stringify(st.equipe.map(p => p.sexo)) === '["F","M","F"]', "briefing: sexo escolhido vai para a equipe: " + JSON.stringify(st.equipe.map(p => p.sexo)));
     ok(iaBr.length === 1 && /não pode domingo/.test(iaBr[0].briefing.equipe) && /Natal/.test(iaBr[0].briefing.observacoes), "briefing: manda equipe e observações para a IA");
     ok(JSON.stringify(st.equipe[0].naoPode) === '["dom"]', "briefing: restrição lida pela IA vai para a equipe: " + JSON.stringify(st.equipe[0].naoPode));
+    ok(JSON.stringify(st.equipe[0].naoFolgaCom) === '["p2"]' && JSON.stringify(st.equipe[2].naoFolgaCom) === '["p0"]', "briefing: par vindo da IA pelo nome vira o id: " + JSON.stringify(st.equipe.map(p => p.naoFolgaCom)));
     const alB = await pb.textContent("#alertas");
     ok(/Do seu briefing aplicamos: Lia não trabalha domingo/.test(alB) && /Não consegui aplicar do briefing: Fecha no Natal/.test(alB), "briefing: avisos do que foi e do que não foi aplicado: " + alB.slice(0, 300));
     ok(puts.length >= 1 && JSON.stringify((puts[puts.length - 1].estado.equipe[0] || {}).naoPode) === '["dom"]', "briefing: escala salva já com a restrição");
@@ -803,6 +804,27 @@ try {
     ok(put.briefing && put.briefing.whatsapp === "(98) 98888-7777" && put.briefing.preferencia === "meio_periodo" && /Mauro/.test(put.briefing.equipe) && put.briefing.nome === "Rita Dona", "briefing: PUT leva o briefing");
     ok(/briefing/.test(await pb.textContent("#toast")), "briefing: toast da escala montada");
     ok(!eb.length, "sem erro de JavaScript (27)" + (eb.length ? ": " + eb.join(" | ") : ""));
+
+    const pe = await (await browser.newContext()).newPage();
+    await pe.addInitScript(() => { window.J40H_PAINEL = { api: "/painel/api/escala", ia: "/painel/api/ia", recarga: "", sair: "", login: "/painel/login", usuario: { nome: "Rui", email: "rui@exemplo.com" } }; try { localStorage.setItem("j40h:vista", "pessoa"); } catch (e) {} });
+    await pe.route("**/painel/api/escala", r => r.fulfill({ status: 200, contentType: "application/json", body: r.request().method() === "PUT" ? '{"ok":true}' : '{"estado":null}' }));
+    await pe.route("**/painel/api/ia/briefing", r => { const c = JSON.parse(r.request().postData());
+      return r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ equipe: c.estado.equipe, aplicado: [], naoAplicado: [] }) }); });
+    await pe.goto(BASE + "/app/");
+    await pe.waitForSelector("#dlgOb[open]");
+    await pe.fill("#obForm [name=negocio]", "Loja Rui");
+    await pe.click("#obOk"); await pe.click("#obOk");
+    await pe.fill("#obForm [name=equipe]", "Ana · caixa\nAna · caixa · não pode sábado");
+    await pe.check("#obSexos [name=sexo_0][value=F]");
+    await pe.check("#obSexos [name=sexo_1][value=M]");
+    await pe.fill("#obForm [name=equipe]", "Ana · caixa\nAna · caixa · não pode sábado\nBia");
+    const sx = await pe.evaluate(() => [0, 1].map(i => (document.querySelector('#obSexos [name="sexo_' + i + '"]:checked') || {}).value || ""));
+    ok(JSON.stringify(sx) === '["F","M"]', "briefing: nomes repetidos mantêm o sexo de cada linha: " + JSON.stringify(sx));
+    await pe.check("#obSexos [name=sexo_2][value=F]");
+    await pe.click("#obOk"); await pe.click("#obOk");
+    await pe.waitForSelector("#grid button.cell");
+    ok(/restrições do briefing não foram aplicadas/.test(await pe.textContent("#alertas")), "briefing: IA que devolve tudo igual com restrição escrita → avisa");
+    await pe.close();
 
     const pd = await (await browser.newContext()).newPage();
     await pd.addInitScript(() => { window.J40H_PAINEL = { api: "/painel/api/escala", ia: "/painel/api/ia", recarga: "", sair: "", login: "/painel/login", usuario: { nome: "Rui", email: "rui@exemplo.com" } }; try { localStorage.setItem("j40h:vista", "pessoa"); } catch (e) {} });
@@ -873,7 +895,29 @@ try {
     await p28.waitForSelector("#grid button.cell");
     const al28b = await p28.textContent("#alertas");
     ok(/Horas diferentes: Pessoa 1 \d+(,\d+)? h, os demais \d+(,\d+)? h\. Motivo: não pode segunda, terça e quarta/.test(al28b), "aviso de horas diferentes com motivo: " + al28b.slice(0, 400));
+    // Sobra gente só quando há gente a mais o dia inteiro (turnos que se cruzam não contam).
+    const fA = {};
+    for (const d of ["seg", "ter", "qua", "qui", "sex", "sab", "dom"]) fA[d] = { abre: "08:00", fecha: "22:00", pessoas: 1 };
+    await p28.goto(BASE + "/app/#d=" + Buffer.from(JSON.stringify({ ...e28({}), funcionamento: fA, equipe: [{ id: "q0", nome: "Ana", funcao: "" }, { id: "q1", nome: "Bia", funcao: "" }] })).toString("base64url"));
+    await p28.reload();
+    await p28.waitForSelector("#grid button.cell");
+    ok(!/Sobra gente/.test(await p28.textContent("#alertas")), "turnos que se cruzam não viram 'sobra gente'");
+    // Motivo cita só os dias que a pessoa não pode (a folga fixa é o descanso normal).
+    await p28.goto(BASE + "/app/#d=" + Buffer.from(JSON.stringify(e28({ naoPode: ["sab", "dom"], folgaFixa: "seg" }))).toString("base64url"));
+    await p28.reload();
+    await p28.waitForSelector("#grid button.cell");
+    const al28c = await p28.textContent("#alertas");
+    ok(/Horas diferentes: Pessoa 1 [^.]*\. Motivo: não pode sábado e domingo\./.test(al28c), "motivo sem a folga fixa: " + al28c.slice(0, 400));
     await p28.close();
+    // Preencher reservas não cria erro na virada A → B (dias seguidos, 11 h entre domingo e segunda).
+    const vir28 = await page.evaluate(() => {
+      const J = window.__j40h, D = ["seg", "ter", "qua", "qui", "sex", "sab", "dom"], f = {};
+      D.forEach(d => { f[d] = { abre: "17:00", fecha: "23:00", pessoas: d === "sab" || d === "dom" ? 6 : 5 }; });
+      const s = J.normalizar({ negocio: { nome: "L", tipo: "" }, funcionamento: f, custos: { salario: 1816, encargos: 1.7, he: 50 }, versao: "42", semana: "A", intervalo: "fora", intervaloMin: 60,
+        equipe: Array.from({ length: 9 }, (_, i) => ({ id: "p" + i, nome: "P" + i, funcao: "" })) });
+      return ["42", "40"].flatMap(v => ["A", "B"].flatMap(w => J.calcular(s, v, w).erros)).filter(e => /dias seguidos|descansa só/.test(e));
+    });
+    ok(!vir28.length, "sem erro de virada depois de preencher reservas: " + vir28.slice(0, 2).join(" | "));
   }
 
   ok(!erros.length, "sem erro de JavaScript" + (erros.length ? ": " + erros.join(" | ") : ""));

@@ -1387,10 +1387,13 @@
     if (ints.length < 2) return [];
     var cont = {}, moda = null;
     ints.forEach(function (x) { cont[x.h] = (cont[x.h] || 0) + 1; if (moda === null || cont[x.h] > cont[moda]) moda = x.h; });
+    // Empate no mais comum: não dá para dizer quem está fora do padrão.
+    if (Object.keys(cont).filter(function (k) { return cont[k] === cont[moda]; }).length > 1) return [];
     var lista = function (a) { return a.length > 1 ? a.slice(0, -1).join(", ") + " e " + a[a.length - 1] : a.join(""); };
     return ints.filter(function (x) { return Math.abs(x.h - moda) > 0.01; }).map(function (x) {
-      var bloq = (x.p.naoPode || []).concat(x.p.folgaFixa ? [x.p.folgaFixa] : []).filter(function (d, k, a) { return a.indexOf(d) === k && s.funcionamento[d]; });
-      var motivo = x.h < moda && bloq.length > 2 ? "não pode " + lista(DIAS.filter(function (d) { return bloq.indexOf(d) >= 0; }).map(function (d) { return NOME_DIA[d].toLowerCase(); }))
+      var bloq = (x.p.naoPode || []).filter(function (d) { return s.funcionamento[d]; });
+      var motivo = x.h > moda ? "turno mais longo ou dia a mais que os colegas"
+        : bloq.length ? "não pode " + lista(DIAS.filter(function (d) { return bloq.indexOf(d) >= 0; }).map(function (d) { return NOME_DIA[d].toLowerCase(); }))
         : "sem turno possível nos outros dias (descanso de 11 h ou limite da semana)";
       return "Horas diferentes: " + x.nome + " " + horas(x.h) + ", os demais " + horas(moda) + ". Motivo: " + motivo + ".";
     });
@@ -1423,7 +1426,11 @@
       var semDomingo = trabalhaTodoDomingo(state).filter(function (n) { return mu.indexOf(n) < 0; });
       if (semDomingo.length) li.push("<li>" + esc(semDomingo.join(", ")) + (semDomingo.length === 1 ? " trabalha" : " trabalham") + " no domingo nas semanas A e B. No comércio, a folga precisa cair no domingo pelo menos 1 vez a cada 3 semanas" + esc(lei("domingo")) + ": ajuste numa das semanas.</li>");
     }
-    var sobraDia = DIAS.filter(function (d) { return calc.dias[d].aberto && (calc.trabalhandoNoDia[d] || 0) > pessoasNecessarias(state, d); });
+    // Só quando há gente a mais o dia inteiro (turnos que se cruzam não sobram: tirar alguém abre buraco).
+    var sobraDia = DIAS.filter(function (d) {
+      var dia = calc.dias[d];
+      return dia.aberto && dia.blocos.length && (calc.trabalhandoNoDia[d] || 0) > pessoasNecessarias(state, d) && dia.blocos.every(function (b) { return b.n > b.need; });
+    });
     if (sobraDia.length) li.push("<li>" + esc("Sobra gente: " + sobraDia.map(function (d) {
       return NOME_DIA[d].toLowerCase() + " tem " + calc.trabalhandoNoDia[d] + " pessoas para " + pessoasNecessarias(state, d) + " necessárias";
     }).join(", ") + ". A equipe comporta folga extra ou férias sem contratar.") + "</li>");
@@ -3038,19 +3045,31 @@
 
   // Restrições que a IA leu do briefing: só os campos de restrição, por id (nome, função e sexo ficam como o dono marcou).
   function aplicarBriefingIA(s, ia) {
-    var ok = ia && Array.isArray(ia.equipe);
+    var ok = !!(ia && Array.isArray(ia.equipe)), naoAp = ok && Array.isArray(ia.naoAplicado) ? ia.naoAplicado.slice(0, 30) : [];
+    var marca = function () { return JSON.stringify(s.equipe.map(function (p) { return [p.naoPode || [], p.folgaFixa || "", p.naoFolgaCom || [], p.horas || null, p.horasDia || null]; })); };
+    var antes = marca();
     if (ok) {
-      var porId = {}; ia.equipe.forEach(function (q) { if (q && q.id) porId[q.id] = q; });
+      var porId = {}, idDe = {};
+      ia.equipe.forEach(function (q) { if (q && q.id) porId[q.id] = q; });
+      s.equipe.forEach(function (p) { var k = String(p.nome).trim().toLowerCase(); idDe[k] = idDe[k] === undefined ? p.id : null; idDe[p.id.toLowerCase()] = p.id; });
       s.equipe.forEach(function (p) {
         var q = porId[p.id]; if (!q) return;
         p.naoPode = Array.isArray(q.naoPode) ? q.naoPode.slice() : [];
         p.folgaFixa = DIAS.indexOf(q.folgaFixa) >= 0 ? q.folgaFixa : "";
-        p.naoFolgaCom = Array.isArray(q.naoFolgaCom) ? q.naoFolgaCom.slice() : [];
+        // A IA às vezes devolve o nome no lugar do id: nome único vira o id; o que não achar vai para "não aplicado".
+        p.naoFolgaCom = (Array.isArray(q.naoFolgaCom) ? q.naoFolgaCom : []).map(function (x) {
+          var id = idDe[String(x).trim().toLowerCase()];
+          if (!id) naoAp.push(p.nome + " não folga com " + x + ": não achei essa pessoa na equipe");
+          return id;
+        }).filter(Boolean);
         p.horas = Number(q.horas) > 0 ? q.horas : null;
         p.horasDia = Number(q.horasDia) > 0 ? q.horasDia : null;
       });
     }
-    s.briefingAplicado = { aplicado: ok && Array.isArray(ia.aplicado) ? ia.aplicado.slice(0, 30) : [], naoAplicado: ok && Array.isArray(ia.naoAplicado) ? ia.naoAplicado.slice(0, 30) : [], falhou: !ok };
+    var aplicado = ok && Array.isArray(ia.aplicado) ? ia.aplicado.slice(0, 30) : [];
+    // Resposta "válida" que não mudou nada nem explicou nada: trata como falha (o dono escreveu a equipe e não viu efeito).
+    if (ok && marca() === antes && !aplicado.length && !naoAp.length) ok = false;
+    s.briefingAplicado = { aplicado: ok ? aplicado : [], naoAplicado: naoAp, falhou: !ok };
     s.escalas = null;
     normalizar(s);
   }
@@ -3078,13 +3097,15 @@
     var lerSexos = function () { return linhasEquipe(form.equipe.value).map(function (x, i) { var r = form.querySelector('[name="sexo_' + i + '"]:checked'); return r ? r.value : ""; }); };
     var desenharSexos = function () {
       Array.prototype.forEach.call(form.querySelectorAll("#obSexosLista .ob-sexo"), function (row) {
-        var r = row.querySelector("input:checked"); if (r) sexoDe[row.dataset.nome] = r.value;
+        var r = row.querySelector("input:checked"); if (r) sexoDe[row.dataset.chave] = r.value;
       });
-      var ls = linhasEquipe(form.equipe.value);
+      // Chave = nome + quantas vezes ele já apareceu (duas "Ana" guardam cada uma o seu).
+      var vistos = {};
+      var ls = linhasEquipe(form.equipe.value).map(function (x) { vistos[x.nome] = (vistos[x.nome] || 0) + 1; x.chave = x.nome + "#" + vistos[x.nome]; return x; });
       $("#obSexos").hidden = !ls.length;
       $("#obSexosLista").innerHTML = ls.map(function (x, i) {
-        var v = sexoDe[x.nome] || "";
-        return '<div class="ob-sexo" data-nome="' + esc(x.nome) + '"><b>' + esc(x.nome) + "</b>" +
+        var v = sexoDe[x.chave] || "";
+        return '<div class="ob-sexo" data-chave="' + esc(x.chave) + '"><b>' + esc(x.nome) + "</b>" +
           ["F", "M"].map(function (s) { return '<label><input type="radio" name="sexo_' + i + '" value="' + s + '"' + (v === s ? " checked" : "") + "> " + (s === "F" ? "Mulher" : "Homem") + "</label>"; }).join("") + "</div>";
       }).join("");
     };
