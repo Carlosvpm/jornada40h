@@ -1380,6 +1380,22 @@
   function textoPico(x) { return NOME_DIA[x.d] + " " + falada(x.ini) + "–" + falada(x.fim) + ": " + (x.def === 1 ? "falta 1 " : "faltam " + x.def + " ") + x.funcao; }
   function horasPico(c) { return c.picos.reduce(function (t, x) { return t + x.def * (x.fim - x.ini) / 60; }, 0); }
 
+  // Integrais com horas fora da maioria (a regra é horas iguais): nome, horas e o motivo.
+  function textosHorasDiferentes(s, calc) {
+    var v = s.versao, ints = [];
+    s.equipe.forEach(function (p, i) { if (!parcial(p, v) && !jornadaPropria(p, v) && calc.pessoas[i]) ints.push({ p: p, h: Math.round(calc.pessoas[i].horas * 100) / 100, nome: calc.pessoas[i].nome }); });
+    if (ints.length < 2) return [];
+    var cont = {}, moda = null;
+    ints.forEach(function (x) { cont[x.h] = (cont[x.h] || 0) + 1; if (moda === null || cont[x.h] > cont[moda]) moda = x.h; });
+    var lista = function (a) { return a.length > 1 ? a.slice(0, -1).join(", ") + " e " + a[a.length - 1] : a.join(""); };
+    return ints.filter(function (x) { return Math.abs(x.h - moda) > 0.01; }).map(function (x) {
+      var bloq = (x.p.naoPode || []).concat(x.p.folgaFixa ? [x.p.folgaFixa] : []).filter(function (d, k, a) { return a.indexOf(d) === k && s.funcionamento[d]; });
+      var motivo = x.h < moda && bloq.length > 2 ? "não pode " + lista(DIAS.filter(function (d) { return bloq.indexOf(d) >= 0; }).map(function (d) { return NOME_DIA[d].toLowerCase(); }))
+        : "sem turno possível nos outros dias (descanso de 11 h ou limite da semana)";
+      return "Horas diferentes: " + x.nome + " " + horas(x.h) + ", os demais " + horas(moda) + ". Motivo: " + motivo + ".";
+    });
+  }
+
   function renderAlertas(calc, cus) {
     var li = [];
     calc.erros.forEach(function (e) { li.push('<li class="erro">' + esc(e) + "</li>"); });
@@ -1407,7 +1423,11 @@
       var semDomingo = trabalhaTodoDomingo(state).filter(function (n) { return mu.indexOf(n) < 0; });
       if (semDomingo.length) li.push("<li>" + esc(semDomingo.join(", ")) + (semDomingo.length === 1 ? " trabalha" : " trabalham") + " no domingo nas semanas A e B. No comércio, a folga precisa cair no domingo pelo menos 1 vez a cada 3 semanas" + esc(lei("domingo")) + ": ajuste numa das semanas.</li>");
     }
-    if (calc.sobra > 0.01) li.push("<li>Há " + horas(calc.sobra) + " por semana com gente a mais que o necessário: serve de reserva para faltas, férias e atestados.</li>");
+    var sobraDia = DIAS.filter(function (d) { return calc.dias[d].aberto && (calc.trabalhandoNoDia[d] || 0) > pessoasNecessarias(state, d); });
+    if (sobraDia.length) li.push("<li>" + esc("Sobra gente: " + sobraDia.map(function (d) {
+      return NOME_DIA[d].toLowerCase() + " tem " + calc.trabalhandoNoDia[d] + " pessoas para " + pessoasNecessarias(state, d) + " necessárias";
+    }).join(", ") + ". A equipe comporta folga extra ou férias sem contratar.") + "</li>");
+    textosHorasDiferentes(state, calc).forEach(function (t) { li.push("<li>" + esc(t) + "</li>"); });
     $("#alertas").innerHTML = citar(li.join(""));
   }
 

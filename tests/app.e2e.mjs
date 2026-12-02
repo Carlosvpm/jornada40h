@@ -821,6 +821,24 @@ try {
     ok(!r28.livres.length, "nenhum integral de reserva" + (r28.livres.length ? ": " + r28.livres.slice(0, 4).join(", ") : ""));
     ok(Object.values(r28.horas).every(h => Math.max(...h) - Math.min(...h) < 0.01), "integrais com as mesmas horas: " + JSON.stringify(r28.horas));
     ok(r28.naoPode.every(t => t !== "turno"), "reserva não vira turno em dia que a pessoa não pode: " + JSON.stringify(r28.naoPode));
+
+    // Avisos: sobra de gente no lugar de "reserva"; horas diferentes com nome e motivo.
+    const f28 = {};
+    for (const d of ["seg", "ter", "qua", "qui", "sex", "sab", "dom"]) f28[d] = { abre: "17:00", fecha: "23:00", pessoas: d === "sab" || d === "dom" ? 6 : 5 };
+    const e28 = extra => ({ negocio: { nome: "Lanchonete Teste", tipo: "Restaurante ou lanchonete" }, funcionamento: f28,
+      custos: { salario: 1816, encargos: 1.7, he: 50 }, versao: "42", semana: "A", intervalo: "fora", intervaloMin: 60,
+      equipe: Array.from({ length: 9 }, (_, i) => Object.assign({ id: "p" + i, nome: "Pessoa " + (i + 1), funcao: "" }, i === 0 ? extra : {})) });
+    const p28 = await ctx.newPage();
+    await p28.goto(BASE + "/app/#d=" + Buffer.from(JSON.stringify(e28({}))).toString("base64url"));
+    await p28.waitForSelector("#grid button.cell");
+    const al28 = await p28.textContent("#alertas");
+    ok(/Sobra gente: \S+ tem \d+ pessoas para \d+ necessárias/.test(al28) && !/reserva/.test(al28), "aviso de sobra de gente sem falar em reserva: " + al28.slice(0, 300));
+    await p28.goto(BASE + "/app/#d=" + Buffer.from(JSON.stringify(e28({ naoPode: ["seg", "ter", "qua"] }))).toString("base64url"));
+    await p28.reload();
+    await p28.waitForSelector("#grid button.cell");
+    const al28b = await p28.textContent("#alertas");
+    ok(/Horas diferentes: Pessoa 1 \d+(,\d+)? h, os demais \d+(,\d+)? h\. Motivo: não pode segunda, terça e quarta/.test(al28b), "aviso de horas diferentes com motivo: " + al28b.slice(0, 400));
+    await p28.close();
   }
 
   ok(!erros.length, "sem erro de JavaScript" + (erros.length ? ": " + erros.join(" | ") : ""));
