@@ -1058,8 +1058,37 @@
       if (folgas < 2) res.erros.push(nome + " tem " + (folgas === 1 ? "só 1 folga" : "nenhuma folga") + " na semana. Na escala 5x2 são 2; a lei exige pelo menos 1 descanso de 24 h" + lei("dsr") + ".");
       res.pessoas.push({ id: p.id, nome: nome, horas: h, folgas: folgas, erros: erros, extra: Math.max(0, h - lim), limite: lim });
     });
+    res.aMais = turnosAMais(s, v, sem, res);
     return res;
   }
+
+  // Turnos a mais: sem eles o dia continua com gente suficiente em cada meia hora (pessoas, picos e funções).
+  // Marca um por vez, de quem tem mais horas na semana (e foi cadastrado por último) para quem tem menos,
+  // e só tira da conta o que já foi marcado: tirar todos os marcados juntos não abre buraco. Chave "id|dia".
+  function turnosAMais(s, v, sem, res) {
+    var out = {};
+    DIAS.forEach(function (d) {
+      var dia = res.dias[d]; if (!dia.aberto) return;
+      var dn = diaNec(s, d), quem = [];
+      s.equipe.forEach(function (p, i) {
+        var c = celula(s, v, sem, p.id, d); if (c.tipo !== "turno") return;
+        quem.push({ id: p.id, i: i, f: normFuncao(p.funcao), ps: presencas(c, s, dia.abre), h: Math.round(res.pessoas[i].horas * 100) });
+      });
+      quem.sort(function (x, y) { return (y.h - x.h) || (y.i - x.i); });
+      var ficam = quem.slice();
+      quem.forEach(function (x) {
+        var resto = ficam.filter(function (y) { return y !== x; });
+        var cobre = dia.blocos.every(function (bl) {
+          var nb = necessidadeBloco(dn, bl.t);
+          var em = resto.filter(function (y) { return y.ps.some(function (z) { return z[0] <= bl.t && bl.t < z[1]; }); });
+          return em.length >= nb.total && Object.keys(nb.porFuncao).every(function (k) { return em.filter(function (y) { return y.f === k; }).length >= nb.porFuncao[k]; });
+        });
+        if (cobre) { ficam = resto; out[x.id + "|" + d] = true; }
+      });
+    });
+    return out;
+  }
+  var TXT_A_MAIS = "Turno a mais: o dia já fica coberto sem ele. Você pode manter (horas iguais para todos), deixar a pessoa de reserva ou mandar para o banco de horas.";
 
   function prep(d) { return d === "sab" ? "no sábado" : d === "dom" ? "no domingo" : "na " + NOME_DIA[d].toLowerCase(); }
 
@@ -1310,7 +1339,7 @@
         var f = state.funcionamento[d]; if (!f) return;
         var c = celula(state, v, sem, p.id, d);
         if (c.tipo !== "turno" && parcial(p, v)) return; // meio período: só aparece nos dias em que trabalha
-        mapa[grupoDe(c, f)][d].push({ p: p, i: i, c: c, err: !!calc.pessoas[i].erros[d] });
+        mapa[grupoDe(c, f)][d].push({ p: p, i: i, c: c, err: !!calc.pessoas[i].erros[d], mais: c.tipo === "turno" && !!calc.aMais[p.id + "|" + d] });
       });
     });
     var h = '<thead><tr><th class="p cap">Turno</th>' + thDias() + "</tr></thead><tbody>";
@@ -1333,7 +1362,8 @@
           var alm = x.c.tipo === "turno" ? textoAlmoco(x.c, state) : "";
           var tit = x.p.nome + " · " + NOME_DIA[d] + (x.c.tipo === "turno" ? " · " + falada(min(x.c.inicio)) + "–" + falada(min(x.c.fim)) + " (" + horas(trab(x.c, state)) + " de trabalho" + (alm ? ", " + alm : "") + ")" : x.c.tipo === "folga" ? " · folga" : " · reserva");
           if (alm) dif += '<small class="alm">alm. ' + alm.replace("almoço ", "").split("–")[0] + "</small>";
-          h += '<button type="button" class="pc c' + (x.i % 8) + (x.err ? " erro" : "") + '" data-p="' + x.p.id + '" data-d="' + d + '" title="' + esc(tit) + '"><span class="dot"></span><span class="nm">' + esc(x.p.nome || "Pessoa") + "</span>" + dif + "</button>";
+          if (x.mais) { tit += ". " + TXT_A_MAIS; dif += '<small class="amais">a mais</small>'; }
+          h += '<button type="button" class="pc c' + (x.i % 8) + (x.err ? " erro" : "") + (x.mais ? " sobra" : "") + '" data-p="' + x.p.id + '" data-d="' + d + '" title="' + esc(tit) + '"><span class="dot"></span><span class="nm">' + esc(x.p.nome || "Pessoa") + "</span>" + dif + "</button>";
         });
         h += "</div></td>";
       });
@@ -1423,7 +1453,10 @@
         var c = celula(state, v, sem, p.id, d), err = pc.erros[d] ? " erro" : "", hj = d === HOJE ? ' class="hoje"' : "";
         var attr = ' data-p="' + p.id + '" data-d="' + d + '"';
         if (c.tipo === "fechado") h += "<td" + hj + '><span class="cell fechado">fechado</span></td>';
-        else if (c.tipo === "turno") h += "<td" + hj + '><button type="button" class="cell turno' + err + '"' + attr + ' title="' + esc((c.rotulo || "Turno") + " · " + horas(trab(c, state)) + " de trabalho" + (textoAlmoco(c, state) ? " · " + textoAlmoco(c, state) : "")) + '"><b>' + falada(min(c.inicio)) + "–" + falada(min(c.fim)) + "</b><small>" + horas(trab(c, state)) + (c.rotulo ? " · " + esc(ROTULO_CURTO[c.rotulo.toLowerCase()] || c.rotulo.toLowerCase()) : "") + "</small>" + (textoAlmoco(c, state) ? '<small class="alm">' + textoAlmoco(c, state).replace("almoço ", "alm. ") + "</small>" : "") + "</button></td>";
+        else if (c.tipo === "turno") {
+          var mais = !!calc.aMais[p.id + "|" + d];
+          h += "<td" + hj + '><button type="button" class="cell turno' + (mais ? " sobra" : "") + err + '"' + attr + ' title="' + esc((c.rotulo || "Turno") + " · " + horas(trab(c, state)) + " de trabalho" + (textoAlmoco(c, state) ? " · " + textoAlmoco(c, state) : "") + (mais ? ". " + TXT_A_MAIS : "")) + '"><b>' + falada(min(c.inicio)) + "–" + falada(min(c.fim)) + "</b><small>" + horas(trab(c, state)) + (c.rotulo ? " · " + esc(ROTULO_CURTO[c.rotulo.toLowerCase()] || c.rotulo.toLowerCase()) : "") + "</small>" + (textoAlmoco(c, state) ? '<small class="alm">' + textoAlmoco(c, state).replace("almoço ", "alm. ") + "</small>" : "") + (mais ? '<small class="amais">a mais</small>' : "") + "</button></td>";
+        }
         else if (c.tipo === "folga") h += "<td" + hj + '><button type="button" class="cell folga' + err + '"' + attr + "><b>Folga</b></button></td>";
         else h += "<td" + hj + '><button type="button" class="cell livre' + err + '"' + attr + "><b>Reserva</b><small>sem turno</small></button></td>";
       });
@@ -1541,7 +1574,7 @@
     });
     if (sobraDia.length) li.push("<li>" + esc("Sobra gente: " + sobraDia.map(function (d) {
       return NOME_DIA[d].toLowerCase() + " tem " + calc.trabalhandoNoDia[d] + " pessoas para " + pessoasNecessarias(state, d) + " necessárias";
-    }).join(", ") + ". A equipe comporta folga extra ou férias sem contratar.") + "</li>");
+    }).join(", ") + ". A equipe comporta folga extra ou férias sem contratar. Os turnos a mais estão marcados na grade: dá para manter, deixar de reserva ou usar no banco de horas.") + "</li>");
     textosHorasDiferentes(state, calc).forEach(function (t) { li.push("<li>" + esc(t) + "</li>"); });
     var ba = state.briefingAplicado;
     if (ba) {
@@ -1645,6 +1678,8 @@
     $("#dlgIni").value = c.tipo === "turno" ? c.inicio : hhmm(padrao.inicio);
     $("#dlgFim").value = c.tipo === "turno" ? c.fim : hhmm(padrao.fim);
     $("#dlgIni").dataset.rot = c.rotulo || "";
+    var calc = calcular(state, state.versao, state.semana);
+    $("#dlgMais").hidden = !(c.tipo === "turno" && calc.aMais[id + "|" + d]);
     atualizaDlg();
     $("#dlg").showModal();
   }
@@ -1705,7 +1740,7 @@
           var linhas = [["Escala 5x2 · " + (state.negocio.nome || "") + " · " + VERSOES[v].rotulo + " (" + VERSOES[v].quando + ") · semana " + sem], []];
           linhas.push(["Pessoa", "Função"].concat(DIAS.map(function (d) { return NOME_DIA[d]; })).concat(["Horas na semana"]));
           state.equipe.forEach(function (p, i) {
-            linhas.push([calc.pessoas[i].nome, p.funcao || ""].concat(DIAS.map(function (d) { return textoCelula(celula(state, v, sem, p.id, d)); })).concat([Math.round(calc.pessoas[i].horas * 10) / 10]));
+            linhas.push([calc.pessoas[i].nome, p.funcao || ""].concat(DIAS.map(function (d) { var c = celula(state, v, sem, p.id, d); return textoCelula(c) + (c.tipo === "turno" && calc.aMais[p.id + "|" + d] ? " (a mais)" : ""); })).concat([Math.round(calc.pessoas[i].horas * 10) / 10]));
           });
           linhas.push([]);
           linhas.push(["Horário", ""].concat(DIAS.map(function (d) { var f = state.funcionamento[d]; return f ? f.abre + " às " + f.fecha : "Fechado"; })));

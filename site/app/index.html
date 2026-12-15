@@ -150,7 +150,7 @@
         <div class="ia-dica" id="iaDica" hidden></div>
         <div class="grid-foot">
           <p class="note" id="gradeNota"></p>
-          <div class="legend" id="legenda"><span class="lg turno">turno</span><span class="lg folga">folga</span><span class="lg livre">reserva</span><span class="lg falta">falta gente</span></div>
+          <div class="legend" id="legenda"><span class="lg turno">turno</span><span class="lg folga">folga</span><span class="lg livre">reserva</span><span class="lg sobra" title="O dia já fica coberto sem esse turno: dá para manter, deixar de reserva ou usar no banco de horas.">a mais</span><span class="lg falta">falta gente</span></div>
         </div>
         <details class="explica" id="explica" open>
           <summary><span>Como esta escala foi montada</span><small>por que esses horários e de onde vêm as horas que faltam</small></summary>
@@ -228,6 +228,7 @@
 <dialog id="dlg">
   <form method="dialog" id="dlgForm" novalidate>
     <h3 id="dlgTitulo"></h3>
+    <p class="dlg-mais" id="dlgMais" hidden>Turno a mais: o dia já fica coberto sem ele. Você pode manter (horas iguais para todos), deixar a pessoa de reserva ou mandar para o banco de horas.</p>
     <div class="dlg-tipos">
       <label><input type="radio" name="tipo" value="turno"> Trabalha</label>
       <label><input type="radio" name="tipo" value="folga"> Folga</label>

@@ -889,7 +889,8 @@ try {
     await p28.goto(BASE + "/app/#d=" + Buffer.from(JSON.stringify(e28({}))).toString("base64url"));
     await p28.waitForSelector("#grid button.cell");
     const al28 = await p28.textContent("#alertas");
-    ok(/Sobra gente: \S+ tem \d+ pessoas para \d+ necessárias/.test(al28) && !/reserva/.test(al28), "aviso de sobra de gente sem falar em reserva: " + al28.slice(0, 300));
+    ok(/Sobra gente: \S+ tem \d+ pessoas para \d+ necessárias/.test(al28) && !/fica(m)? de reserva/.test(al28), "aviso de sobra de gente sem pôr ninguém de reserva: " + al28.slice(0, 300));
+    ok(/Os turnos a mais estão marcados na grade: dá para manter, deixar de reserva ou usar no banco de horas\./.test(al28), "aviso de sobra aponta os turnos a mais na grade");
     await p28.goto(BASE + "/app/#d=" + Buffer.from(JSON.stringify(e28({ naoPode: ["seg", "ter", "qua"] }))).toString("base64url"));
     await p28.reload();
     await p28.waitForSelector("#grid button.cell");
@@ -1001,6 +1002,54 @@ try {
       else ok(/Não consegui ler a convenção coletiva/.test(al) && !sb.convencao && sb.regras.domingoMulher === true, "briefing: convenção que falha não trava o briefing e avisa");
       await pb.close();
     }
+  }
+
+  console.log("30. turno a mais marcado na grade");
+  {
+    // Seg–sex, 5 pessoas ao mesmo tempo, um turno só por dia (almoço dentro do turno): 6 integrais deixam um turno a mais por dia; 5 cabem certinho.
+    const f29 = {};
+    for (const d of ["seg", "ter", "qua", "qui", "sex"]) f29[d] = { abre: "08:00", fecha: "15:00", pessoas: 5 };
+    f29.sab = null; f29.dom = null;
+    const e29 = n => ({ negocio: { nome: "Loja Teste", tipo: "" }, funcionamento: f29, custos: { salario: 1816, encargos: 1.7, he: 50 }, versao: "42", semana: "A", intervalo: "dentro",
+      equipe: Array.from({ length: n }, (_, i) => ({ id: "m" + i, nome: "Pessoa " + (i + 1), funcao: "" })) });
+    const p29 = await ctx.newPage();
+    p29.on("pageerror", e => erros.push(e.message));
+    await p29.goto(BASE + "/app/#d=" + Buffer.from(JSON.stringify(e29(6))).toString("base64url"));
+    await p29.waitForSelector("#grid button.cell");
+    const n29 = await p29.locator("#grid .cell.sobra").count();
+    ok(n29 >= 1, "6 integrais para 5 vagas: turno a mais marcado na visão por pessoa (" + n29 + ")");
+    ok(await p29.locator("#grid .cell.sobra small.amais").first().textContent() === "a mais", "célula a mais tem o rótulo 'a mais'");
+    ok(/Turno a mais: o dia já fica coberto sem ele\./.test(await p29.locator("#grid .cell.sobra").first().getAttribute("title")), "título explica o turno a mais");
+    ok(await p29.locator("#legenda .lg.sobra").count() === 1, "legenda tem 'a mais'");
+    const j29 = await p29.evaluate(() => {
+      const J = window.__j40h, s = J.state, c = J.calcular(s, "42", "A"), out = { horasIguais: null, cobreSem: true, porDia: {} };
+      const hs = c.pessoas.map(p => Math.round(p.horas * 100) / 100);
+      out.horasIguais = Math.max(...hs) - Math.min(...hs) < 0.01;
+      // Tirar todos os marcados juntos não abre buraco.
+      const s2 = JSON.parse(JSON.stringify(s));
+      Object.keys(c.aMais).forEach(k => { const [id, d] = k.split("|"); s2.escalas["42"].A[id][d] = { tipo: "livre" }; out.porDia[d] = (out.porDia[d] || 0) + 1; });
+      out.cobreSem = J.calcular(s2, "42", "A").falta === 0 && c.falta === 0;
+      return out;
+    });
+    ok(j29.horasIguais, "geração mantém horas iguais");
+    ok(j29.cobreSem, "tirar todos os turnos a mais juntos não abre buraco: " + JSON.stringify(j29.porDia));
+    ok(Object.values(j29.porDia).every(n => n === 1), "um turno a mais por dia (6 para 5): " + JSON.stringify(j29.porDia));
+    await p29.locator("#grid .cell.sobra").first().click();
+    ok(await p29.locator("#dlgMais").isVisible(), "diálogo da célula mostra o aviso de turno a mais");
+    await p29.locator('#dlg button[value=cancel]').click();
+    await p29.locator("#grid .cell.turno:not(.sobra)").first().click();
+    ok(!(await p29.locator("#dlgMais").isVisible()), "turno normal não mostra o aviso");
+    await p29.locator('#dlg button[value=cancel]').click();
+    await p29.locator('#vistas [data-vista="turno"]').click();
+    ok(await p29.locator("#grid .pc.sobra").count() === n29, "visão por turno marca os mesmos turnos a mais");
+    if (SHOTS) await p29.screenshot({ path: path.join(SHOTS, "app-a-mais-turno.png"), fullPage: false });
+    await p29.locator('#vistas [data-vista="pessoa"]').click();
+    if (SHOTS) await p29.screenshot({ path: path.join(SHOTS, "app-a-mais-pessoa.png"), fullPage: false });
+    await p29.goto(BASE + "/app/#d=" + Buffer.from(JSON.stringify(e29(5))).toString("base64url"));
+    await p29.reload();
+    await p29.waitForSelector("#grid button.cell");
+    ok(await p29.locator("#grid .cell.sobra").count() === 0, "equipe que cabe certinho: nenhum turno a mais");
+    await p29.close();
   }
 
   ok(!erros.length, "sem erro de JavaScript" + (erros.length ? ": " + erros.join(" | ") : ""));
