@@ -895,7 +895,7 @@ try {
     await p28.reload();
     await p28.waitForSelector("#grid button.cell");
     const al28b = await p28.textContent("#alertas");
-    ok(/Horas diferentes: Pessoa 1 \d+(,\d+)? h, os demais \d+(,\d+)? h\. Motivo: não pode segunda, terça e quarta/.test(al28b), "aviso de horas diferentes com motivo: " + al28b.slice(0, 400));
+    ok(/Horas diferentes: Pessoa 1 \d+(,\d+)? h por semana na média, os demais \d+(,\d+)? h\. Motivo: não pode segunda, terça e quarta/.test(al28b), "aviso de horas diferentes com motivo: " + al28b.slice(-500));
     // Sobra gente só quando há gente a mais o dia inteiro (turnos que se cruzam não contam).
     const fA = {};
     for (const d of ["seg", "ter", "qua", "qui", "sex", "sab", "dom"]) fA[d] = { abre: "08:00", fecha: "22:00", pessoas: 1 };
@@ -1050,6 +1050,82 @@ try {
     await p29.waitForSelector("#grid button.cell");
     ok(await p29.locator("#grid .cell.sobra").count() === 0, "equipe que cabe certinho: nenhum turno a mais");
     await p29.close();
+  }
+
+  console.log("31. horas iguais no ciclo A+B e média na grade");
+  {
+    const D = ["seg", "ter", "qua", "qui", "sex", "sab", "dom"];
+    const func = (spec) => { const f = {}; D.forEach(d => { const x = d in spec ? spec[d] : spec.default; f[d] = x ? { abre: x[0], fecha: x[1], pessoas: x[2] } : null; }); return f; };
+    const estado31 = (nome, f, equipe, extra) => Object.assign({ negocio: { nome, tipo: "Padaria" }, funcionamento: f, custos: { salario: 1900, encargos: 1.7, he: 50 }, versao: "42", semana: "A", intervalo: "fora", intervaloMin: 60, equipe }, extra || {});
+    const nomes = ["Alice", "Beatriz", "Clara", "Denise", "Elisa", "Fabiana", "Gisele", "Helena"];
+    const pessoas = (n, extra) => nomes.slice(0, n).map((nome, i) => Object.assign({ id: "h" + i, nome, funcao: "atendente" }, extra && extra[i] || {}));
+    // Padaria do cliente (nomes fictícios): seg–sáb 5h30–19h com 2–3 pessoas, domingo 5h30–12h com 3; 6 integrais + meio período de 16 h.
+    const padaria = func({ seg: ["05:30", "19:00", 2], ter: ["05:30", "19:00", 2], qua: ["05:30", "19:00", 2], qui: ["05:30", "19:00", 3], sex: ["05:30", "19:00", 3], sab: ["05:30", "19:00", 3], dom: ["05:30", "12:00", 3] });
+    const e31 = estado31("Padaria Ciclo", padaria, pessoas(6).concat([{ id: "hm", nome: "Iara", funcao: "atendente", horas: 16 }]));
+    // Mesma forma de uma padaria real com 8 integrais (domingo 5h45–12h, 3 pessoas): 6 domingos curtos no ciclo para 8 pessoas.
+    const e31b = estado31("Padaria Oito", func({ default: ["05:45", "19:00", 3], seg: ["05:45", "19:00", 2], ter: ["05:45", "19:00", 2], qua: ["05:45", "19:00", 2], dom: ["05:45", "12:00", 3] }), pessoas(8));
+    // Sábado e domingo curtos (8 integrais): nenhum integral fica de reserva.
+    const e31c = estado31("Padaria Sábado", func({ default: ["06:00", "20:00", 3], sab: ["06:00", "14:00", 3], dom: ["06:00", "12:00", 2] }), pessoas(8));
+    // Loja de bairro: sábado curto, domingo fechado.
+    const e31d = estado31("Loja Bairro", func({ default: ["08:00", "18:00", 2], sab: ["08:00", "13:00", 2], dom: null }), pessoas(4));
+    const r31 = await page.evaluate(([casos]) => {
+      const J = window.__j40h, D = ["seg", "ter", "qua", "qui", "sex", "sab", "dom"], out = {};
+      for (const k in casos) {
+        const s = J.normalizar(JSON.parse(JSON.stringify(casos[k])));
+        out[k] = {};
+        for (const v of ["42", "40"]) {
+          const cA = J.calcular(s, v, "A"), cB = J.calcular(s, v, "B");
+          const ints = s.equipe.map((p, i) => i).filter(i => !s.equipe[i].horas && !s.equipe[i].horasDia);
+          const tot = ints.map(i => Math.round((cA.pessoas[i].horas + cB.pessoas[i].horas) * 100) / 100);
+          const livres = ints.flatMap(i => ["A", "B"].flatMap(w => D.filter(d => s.escalas[v][w][s.equipe[i].id][d].tipo === "livre")));
+          out[k][v] = { tot, espalho: Math.round((Math.max(...tot) - Math.min(...tot)) * 100) / 100, livres: livres.length, erros: cA.erros.length + cB.erros.length };
+        }
+      }
+      return out;
+    }, [{ padaria: e31, oito: e31b, sabado: e31c, bairro: e31d }]);
+    for (const v of ["42", "40"]) {
+      ok(r31.padaria[v].espalho < 0.01 && !r31.padaria[v].erros, `padaria do cliente ${v} h: integrais com o mesmo total em A+B (${r31.padaria[v].tot.join(", ")})`);
+      ok(r31.bairro[v].espalho < 0.01 && !r31.bairro[v].erros, `loja com sábado curto ${v} h: mesmo total em A+B (${r31.bairro[v].tot.join(", ")})`);
+      // 6 domingos curtos para 8 pessoas: a conta não fecha, mas ninguém pega 2 domingos enquanto outro fica sem.
+      ok(r31.oito[v].espalho <= 2.5 && !r31.oito[v].erros, `8 integrais e 6 domingos curtos ${v} h: diferença de no máximo um domingo (${r31.oito[v].tot.join(", ")})`);
+      ok(!r31.sabado[v].livres && r31.sabado[v].espalho <= 3 && !r31.sabado[v].erros, `sábado e domingo curtos ${v} h: ninguém de reserva e diferença pequena (${r31.sabado[v].tot.join(", ")})`);
+    }
+
+    const p31 = await ctx.newPage();
+    p31.on("pageerror", e => erros.push(e.message));
+    await p31.goto(BASE + "/app/#d=" + Buffer.from(JSON.stringify(e31)).toString("base64url"));
+    await p31.waitForSelector("#grid button.cell");
+    const medias = await p31.locator("#grid td.h small.media").allTextContents();
+    ok(medias.length === 6 && medias.every(t => t === "média 40,6 h"), "coluna Horas mostra a média das semanas A e B: " + JSON.stringify(medias));
+    ok(await p31.locator("#grid tbody tr").last().locator("small.media").count() === 0, "meio período com as mesmas horas nas duas semanas: sem linha de média");
+    const nota31 = await p31.textContent("#gradeNota");
+    ok(/No domingo a loja abre só 6,5 h, então quem trabalha nesse dia faz um turno mais curto \([\d,]+ h\)\. As horas mudam de uma semana para a outra porque o rodízio troca quem pega esse turno; somando as semanas A e B, todo mundo do tempo integral fica com 81,1 h \(média de 40,6 h por semana\)\./.test(nota31), "nota da grade explica o domingo curto e o total A+B: " + nota31.slice(-300));
+    const al31 = await p31.textContent("#alertas");
+    ok(!/Horas diferentes/.test(al31), "sem aviso de horas diferentes quando o ciclo A+B é igual");
+    ok(/\(média 40,6 h\)/.test(await p31.textContent("#equipeStrip")), "faixa da equipe mostra a média");
+    await p31.locator('#vistas [data-vista="turno"]').click();
+    ok(/somando as semanas A e B/.test(await p31.textContent("#gradeNota")) && /\(média 40,6 h\)/.test(await p31.textContent("#equipeStrip")), "visão por turno também mostra a nota e a média");
+    await p31.locator('#vistas [data-vista="pessoa"]').click();
+    const ctx31 = await p31.evaluate(() => { const J = window.__j40h; return { g: J.contextoIA().grade.map(x => x.horasMediaAeB), s: J.semanasIA(J.state).A.grade.map(x => x.horasMediaAeB) }; });
+    ok(ctx31.g.slice(0, 6).every(h => Math.abs(h - 40.55) < 0.06) && ctx31.s.slice(0, 6).every(h => Math.abs(h - 40.55) < 0.06), "IA recebe a média A+B de cada pessoa: " + JSON.stringify(ctx31.g));
+    if (SHOTS) await p31.screenshot({ path: path.join(SHOTS, "app-media-ciclo.png"), fullPage: true });
+
+    // Diferença de verdade: integral que não pode 3 dias continua no aviso, com a média.
+    const e31np = JSON.parse(JSON.stringify(e31)); e31np.equipe[0].naoPode = ["seg", "ter", "qua"];
+    await p31.goto(BASE + "/app/#d=" + Buffer.from(JSON.stringify(e31np)).toString("base64url"));
+    await p31.reload();
+    await p31.waitForSelector("#grid button.cell");
+    const al31b = await p31.textContent("#alertas");
+    ok(/Horas diferentes: Alice [\d,]+ h por semana na média, os demais [\d,]+ h\. Motivo: não pode segunda, terça e quarta\./.test(al31b), "aviso de horas diferentes continua para quem não pode vários dias: " + al31b.slice(-400));
+    ok(!/somando as semanas A e B, todo mundo/.test(await p31.textContent("#gradeNota")), "sem a nota de horas iguais quando o ciclo não fecha");
+
+    // 8 integrais e 6 domingos curtos: o aviso explica que a conta não fecha.
+    await p31.goto(BASE + "/app/#d=" + Buffer.from(JSON.stringify(e31b)).toString("base64url"));
+    await p31.reload();
+    await p31.waitForSelector("#grid button.cell");
+    const al31c = await p31.textContent("#alertas");
+    ok(/Horas diferentes: [^.]+ por semana na média, os demais [\d,]+ h\. Motivo: o domingo tem turno mais curto \([\d,]+ h\) e são 6 turnos nesse dia nas semanas A e B para 8 pessoas: não dá para dividir igual/.test(al31c), "aviso explica que 6 domingos curtos não se dividem entre 8 pessoas: " + al31c.slice(-400));
+    await p31.close();
   }
 
   ok(!erros.length, "sem erro de JavaScript" + (erros.length ? ": " + erros.join(" | ") : ""));

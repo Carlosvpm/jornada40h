@@ -609,6 +609,21 @@
           var media = n ? soma / n : 0;
           if (!melhor || media < melhor.media - 1e-9 || (Math.abs(media - melhor.media) < 1e-9 && trab(c, s) > melhor.h)) melhor = { c: c, media: media, h: trab(c, s) };
         });
+        // Nenhum turno do dia cabe nas 11 h de descanso (fechou ontem, abre amanhã): turno sob medida do mesmo
+        // tamanho, que começa 11 h depois do turno de ontem ou termina 11 h antes do de amanhã.
+        if (!melhor && !jornadaPropria(p, v) && base.length) {
+          var maior = Math.max.apply(null, base.map(function (t) { return t.fim - t.inicio; }));
+          var ant = lin[DIAS[i - 1]], prox = lin[DIAS[i + 1]], cands = [];
+          if (ant && ant.tipo === "turno") { var fa = min(ant.fim); if (fa <= min(ant.inicio)) fa += 1440; var ini = Math.max(dia.abre, fa + INTERJORNADA_MIN - 1440); cands.push([ini, Math.min(dia.fecha, ini + maior)]); }
+          if (prox && prox.tipo === "turno") { var ip = min(prox.inicio) + 1440, fim = Math.min(dia.fecha, ip - INTERJORNADA_MIN); cands.push([Math.max(dia.abre, fim - maior), fim]); }
+          cands.forEach(function (x) {
+            if (x[1] - x[0] < maior) return;
+            var c = { tipo: "turno", inicio: hhmm(x[0] % 1440), fim: hhmm(x[1] % 1440), rotulo: "Meio" };
+            if (melhor || h + trab(c, s) > limiteSemana(p, v) + 1e-9) return;
+            if (descanso(lin[DIAS[i - 1]], c) < INTERJORNADA_MIN || descanso(c, lin[DIAS[i + 1]]) < INTERJORNADA_MIN) return;
+            melhor = { c: c };
+          });
+        }
         if (!melhor) return;
         lin[d] = melhor.c;
         marcarAlmocos(s, g, [p.id]);
@@ -804,6 +819,7 @@
       SEMANAS.forEach(function (sem) { s.escalas[v][sem] = gerar(s, v, sem); });
       repararVirada(s, v);
       repararPicos(s, v);
+      equalizarCiclo(s, v);
     });
   }
 
@@ -888,6 +904,38 @@
   // A semana anterior no rodízio (A e B se alternam: antes da A vem a B, antes da B vem a A).
   function semanaAntes(sem) { return SEMANAS[(SEMANAS.indexOf(sem) + SEMANAS.length - 1) % SEMANAS.length]; }
 
+  // Problemas de uma pessoa no ciclo A, B, A…: dias seguidos além de 6, descanso < 11 h (inclusive na virada),
+  // horas acima do limite, nenhum domingo de folga e turno em dia que ela não pode.
+  function notaCiclo(s, v, p, ids) {
+    var id = p.id, n = 0, seq = [], lim = limiteSemana(p, v);
+    var proib = (p.naoPode || []).concat(p.folgaFixa ? [p.folgaFixa] : []).map(function (d) { return String(d).toLowerCase().slice(0, 3); });
+    SEMANAS.forEach(function (w) {
+      var h = 0;
+      DIAS.forEach(function (d) {
+        var c = celula(s, v, w, id, d);
+        seq.push(c);
+        if (c.tipo === "turno") { h += trab(c, s); if (proib.indexOf(d) >= 0) n += 100; }
+      });
+      if (h > lim + 1e-9) n += 10;
+    });
+    if (s.funcionamento.dom && SEMANAS.every(function (w) { return celula(s, v, w, id, "dom").tipo === "turno"; })) n += p.sexo === "F" && domMulher(s) ? 100 : 10;
+    (p.naoFolgaCom || []).forEach(function (q) {
+      if (ids.indexOf(q) < 0) return;
+      SEMANAS.forEach(function (w) {
+        DIAS.forEach(function (d) { if (s.funcionamento[d] && celula(s, v, w, id, d).tipo === "folga" && celula(s, v, w, q, d).tipo === "folga") n += 10; });
+      });
+    });
+    var L = seq.length, ini = -1;
+    for (var i = 0; i < L; i++) if (seq[i].tipo !== "turno") { ini = i; break; }
+    if (ini < 0) return n + 1000;
+    for (var k = 1, run = 0; k <= L; k++) {
+      var c = seq[(ini + k) % L];
+      if (c.tipo === "turno") { run++; if (run > 6) n += 10; } else run = 0;
+      if (descanso(c, seq[(ini + k + 1) % L]) < INTERJORNADA_MIN) n += 10;
+    }
+    return n;
+  }
+
   // O motor monta A e B separadas. Na virada (domingo de uma, segunda da outra) alguém pode ficar mais de
   // 6 dias seguidos sem folga, ou sem as 11 h de descanso. Troca entre duas pessoas os turnos de 1 ou 2 dias
   // da mesma semana (o dia continua com os mesmos turnos, a cobertura não muda) enquanto os problemas diminuírem.
@@ -899,37 +947,7 @@
     s.equipe.forEach(function (p) { pessoa[p.id] = p; });
     var turno = function (w, id, d) { return celula(s, v, w, id, d).tipo === "turno"; };
 
-    // Problemas de uma pessoa no ciclo A, B, A…: dias seguidos além de 6, descanso < 11 h (inclusive na virada),
-    // horas acima do limite, nenhum domingo de folga e turno em dia que ela não pode.
-    function nota(id) {
-      var p = pessoa[id], n = 0, seq = [], lim = limiteSemana(p, v);
-      var proib = (p.naoPode || []).concat(p.folgaFixa ? [p.folgaFixa] : []).map(function (d) { return String(d).toLowerCase().slice(0, 3); });
-      SEMANAS.forEach(function (w) {
-        var h = 0;
-        DIAS.forEach(function (d) {
-          var c = celula(s, v, w, id, d);
-          seq.push(c);
-          if (c.tipo === "turno") { h += trab(c, s); if (proib.indexOf(d) >= 0) n += 100; }
-        });
-        if (h > lim + 1e-9) n += 10;
-      });
-      if (s.funcionamento.dom && SEMANAS.every(function (w) { return turno(w, id, "dom"); })) n += p.sexo === "F" && domMulher(s) ? 100 : 10;
-      (p.naoFolgaCom || []).forEach(function (q) {
-        if (ids.indexOf(q) < 0) return;
-        SEMANAS.forEach(function (w) {
-          DIAS.forEach(function (d) { if (s.funcionamento[d] && celula(s, v, w, id, d).tipo === "folga" && celula(s, v, w, q, d).tipo === "folga") n += 10; });
-        });
-      });
-      var L = seq.length, ini = -1;
-      for (var i = 0; i < L; i++) if (seq[i].tipo !== "turno") { ini = i; break; }
-      if (ini < 0) return n + 1000;
-      for (var k = 1, run = 0; k <= L; k++) {
-        var c = seq[(ini + k) % L];
-        if (c.tipo === "turno") { run++; if (run > 6) n += 10; } else run = 0;
-        if (descanso(c, seq[(ini + k + 1) % L]) < INTERJORNADA_MIN) n += 10;
-      }
-      return n;
-    }
+    var nota = function (id) { return notaCiclo(s, v, pessoa[id], ids); };
 
     var notas = {};
     ids.forEach(function (id) { notas[id] = nota(id); });
@@ -967,6 +985,113 @@
       if (!melhor) return;
       melhor.ds.forEach(function (d) { var t = E[melhor.w][melhor.a][d]; E[melhor.w][melhor.a][d] = E[melhor.w][melhor.b][d]; E[melhor.w][melhor.b][d] = t; });
       notas[melhor.a] = melhor.na; notas[melhor.b] = melhor.nb;
+    }
+  }
+
+  // Horas iguais no ciclo A+B: quem trabalha o dia curto (domingo de 6,5 h, sábado de 4 h…) faz menos horas
+  // nessa semana. O motor monta A e B separadas e pode dar o dia curto sempre às mesmas pessoas. Troca entre duas
+  // pessoas de tempo integral os turnos de 1 ou 2 dias da mesma semana (o dia continua com os mesmos turnos, a
+  // cobertura não muda) enquanto a soma A+B ficar mais parecida, sem piorar lei, folga fixa, "não pode", par que
+  // não folga junto, domingo da mulher, picos nem cobertura. O que a conta não fecha (ex.: 6 domingos curtos para
+  // 8 pessoas) fica no aviso "Horas diferentes".
+  function equalizarCiclo(s, v) {
+    var E = s.escalas[v];
+    if (!SEMANAS.every(function (w) { return E[w]; })) return;
+    var ids = s.equipe.filter(function (p) { return !parcial(p, v) && SEMANAS.every(function (w) { return E[w][p.id]; }); }).map(function (p) { return p.id; });
+    var integ = s.equipe.filter(function (p) { return ids.indexOf(p.id) >= 0 && !jornadaPropria(p, v); });
+    if (integ.length < 2) return;
+    var horasDe = function (w, id, ds) { return (ds || DIAS).reduce(function (t, d) { var c = celula(s, v, w, id, d); return t + (c.tipo === "turno" ? trab(c, s) : 0); }, 0); };
+    var tot = {}, notas = {};
+    integ.forEach(function (p) { tot[p.id] = horasDe("A", p.id) + horasDe("B", p.id); notas[p.id] = notaCiclo(s, v, p, ids); });
+    var espalho = function () { var h = integ.map(function (p) { return tot[p.id]; }); return Math.max.apply(null, h) - Math.min.apply(null, h); };
+    if (espalho() < 0.01) return;
+    var estado = function () {
+      var o = { pico: 0, erros: 0, falta: 0 };
+      SEMANAS.forEach(function (w) { var c = calcular(s, v, w); o.pico += horasPico(c); o.erros += c.erros.length; o.falta += c.falta; });
+      return o;
+    };
+    var base = estado(), dias = montarDias(s.funcionamento, regrasMotor(s, v));
+    // Reserva que sobrou porque nenhum turno do dia dá 11 h de descanso com o dia vizinho: troca o turno do vizinho
+    // com o de um colega (mesmas horas, o dia continua com os mesmos turnos) e põe a pessoa no dia livre.
+    SEMANAS.forEach(function (w) {
+      var g = E[w];
+      integ.forEach(function (p) {
+        DIAS.forEach(function (d, i) {
+          var dia = dias[d], lin = g[p.id];
+          if (!dia || !dia.aberto || !lin[d] || lin[d].tipo !== "livre" || p.folgaFixa === d || (p.naoPode || []).indexOf(d) >= 0) return;
+          var h = horasDe(w, p.id);
+          var viz = [DIAS[i - 1], DIAS[i + 1]].filter(function (x) { return x && lin[x] && lin[x].tipo === "turno"; });
+          dia.turnos.some(function (t) {
+            var c = { tipo: "turno", inicio: hhmm(t.inicio % 1440), fim: hhmm(t.fim % 1440), rotulo: t.rotulo };
+            if (h + trab(c, s) > limiteSemana(p, v) + 1e-9) return false;
+            var ruins = viz.filter(function (x) { return DIAS.indexOf(x) < i ? descanso(lin[x], c) < INTERJORNADA_MIN : descanso(c, lin[x]) < INTERJORNADA_MIN; });
+            if (ruins.length !== 1) return false;
+            var x = ruins[0], antes = DIAS.indexOf(x) < i;
+            return integ.some(function (q) {
+              if (q.id === p.id) return false;
+              var cq = g[q.id][x], cp = lin[x];
+              if (!cq || cq.tipo !== "turno" || Math.abs(trab(cq, s) - trab(cp, s)) > 1e-9 || (cq.inicio === cp.inicio && cq.fim === cp.fim)) return false;
+              if (antes ? descanso(cq, c) < INTERJORNADA_MIN : descanso(c, cq) < INTERJORNADA_MIN) return false;
+              var guarda = [clone(lin), clone(g[q.id])], np = notaCiclo(s, v, p, ids), nq = notaCiclo(s, v, q, ids);
+              g[q.id][x] = cp; lin[x] = cq; lin[d] = c;
+              marcarAlmocos(s, g, [p.id, q.id]);
+              var e2 = estado();
+              if (notaCiclo(s, v, p, ids) <= np && notaCiclo(s, v, q, ids) <= nq && e2.erros <= base.erros && e2.pico <= base.pico + 0.01 && e2.falta <= base.falta + 0.01) {
+                notas[p.id] = notaCiclo(s, v, p, ids); notas[q.id] = notaCiclo(s, v, q, ids); tot[p.id] += trab(c, s); base = e2;
+                return true;
+              }
+              g[p.id] = guarda[0]; g[q.id] = guarda[1]; lin = g[p.id];
+              return false;
+            });
+          });
+        });
+      });
+    });
+    var opcoes = [];
+    DIAS.forEach(function (d, i) {
+      if (!s.funcionamento[d]) return;
+      opcoes.push([d]);
+      for (var j = i + 1; j < DIAS.length; j++) if (s.funcionamento[DIAS[j]]) opcoes.push([d, DIAS[j]]);
+    });
+    var turno = function (w, id, d) { return celula(s, v, w, id, d).tipo === "turno"; };
+    for (var volta = 0; volta < 80 && espalho() >= 0.01; volta++) {
+      var cands = [];
+      SEMANAS.forEach(function (w) {
+        integ.forEach(function (a) {
+          integ.forEach(function (b) {
+            if (tot[a.id] <= tot[b.id] + 0.01) return;
+            opcoes.forEach(function (ds) {
+              if (ds.length === 1) { if (!turno(w, a.id, ds[0]) || !turno(w, b.id, ds[0])) return; }
+              else {
+                var x = turno(w, a.id, ds[0]), y = turno(w, a.id, ds[1]);
+                if (x === y || turno(w, b.id, ds[0]) === x || turno(w, b.id, ds[1]) === y) return;
+              }
+              // a perde horas, b ganha o mesmo tanto; vale se as duas somas ficam mais perto.
+              var da = horasDe(w, b.id, ds) - horasDe(w, a.id, ds);
+              if (da > -0.01 || tot[b.id] - da > tot[a.id] + 0.01) return;
+              cands.push({ ganho: -da, w: w, a: a, b: b, ds: ds, da: da });
+            });
+          });
+        });
+      });
+      // Primeiro a troca que fecha mais diferença sem passar do meio.
+      cands.sort(function (p, q) { return Math.abs(tot[q.a.id] - tot[q.b.id]) - Math.abs(tot[p.a.id] - tot[p.b.id]) || q.ganho - p.ganho; });
+      var feito = cands.slice(0, 400).some(function (o) {
+        var g = E[o.w];
+        var troca = function () { o.ds.forEach(function (d) { var t = g[o.a.id][d]; g[o.a.id][d] = g[o.b.id][d]; g[o.b.id][d] = t; }); };
+        troca();
+        var na = notaCiclo(s, v, o.a, ids), nb = notaCiclo(s, v, o.b, ids);
+        if (na <= notas[o.a.id] && nb <= notas[o.b.id]) {
+          var e2 = estado();
+          if (e2.erros <= base.erros && e2.pico <= base.pico + 0.01 && e2.falta <= base.falta + 0.01) {
+            notas[o.a.id] = na; notas[o.b.id] = nb; tot[o.a.id] += o.da; tot[o.b.id] -= o.da; base = e2;
+            return true;
+          }
+        }
+        troca();
+        return false;
+      });
+      if (!feito) return;
     }
   }
 
@@ -1279,6 +1404,7 @@
   var vista = (function () { try { return localStorage.getItem("j40h:vista") === "pessoa" ? "pessoa" : "turno"; } catch (e) { return "turno"; } })();
 
   function renderGrade(calc) {
+    calc.ciclo = calc.ciclo || horasCiclo(state, state.versao);
     if (vista === "pessoa") renderGradePessoa(calc); else renderGradeTurno(calc);
     $("#grid").className = "grid " + (vista === "pessoa" ? "por-pessoa" : "por-turno");
     document.querySelectorAll("#vistas [data-vista]").forEach(function (b) { b.setAttribute("aria-selected", b.dataset.vista === vista ? "true" : "false"); });
@@ -1286,7 +1412,9 @@
     $("#pend").hidden = !state.pendente;
     renderEquipe(calc);
     renderExplica(calc);
-    $("#gradeNota").textContent = "Semana " + state.semana + ": quem folga no fim de semana alterna entre as semanas A e B. " + (fora(state) ? "Cada turno tem a jornada de trabalho + " + hm(imin(state) / 60) + " de almoço, marcado no cartão (alm.): o almoço não conta como trabalho e foi escalonado para não esvaziar o balcão." : "Intervalo de refeição (1 h para turnos acima de 6 h) fica dentro do turno e não conta como trabalho: combine o horário para não esvaziar o balcão.");
+    var nota = "Semana " + state.semana + ": quem folga no fim de semana alterna entre as semanas A e B. " + (fora(state) ? "Cada turno tem a jornada de trabalho + " + hm(imin(state) / 60) + " de almoço, marcado no cartão (alm.): o almoço não conta como trabalho e foi escalonado para não esvaziar o balcão." : "Intervalo de refeição (1 h para turnos acima de 6 h) fica dentro do turno e não conta como trabalho: combine o horário para não esvaziar o balcão.");
+    var nc = textoNotaCiclo(state, state.versao, calc.ciclo);
+    $("#gradeNota").innerHTML = esc(nota) + (nc ? '<span class="nota-ciclo" id="notaCiclo">' + esc(nc) + "</span>" : "");
   }
 
   function thDias() {
@@ -1382,7 +1510,7 @@
       if (jornadaPropria(p, state.versao)) tags.push(String(p.horasDia).replace(".", ",") + " h/dia" + (pc.limite < Number(p.horasDia) * 5 - 1e-9 ? ", " + horas(pc.limite) + " na semana" : ""));
       if (p.folgaFixa) tags.push("folga " + NOME_DIA_CURTO[p.folgaFixa].toLowerCase());
       if (p.naoPode && p.naoPode.length) tags.push("não pode " + p.naoPode.map(function (d) { return NOME_DIA_CURTO[d].toLowerCase(); }).join(", "));
-      return '<button type="button" class="pp-chip c' + (i % 8) + '" data-pessoa="' + p.id + '" title="Editar ' + esc(p.nome) + '"><span class="ini">' + esc(iniciais(pc.nome)) + "</span><span><b>" + esc(pc.nome) + '</b><small><span class="' + (over ? "over" : "") + '">' + horas(pc.horas) + "</span>" + (p.funcao ? " · " + esc(p.funcao) : "") + (tags.length ? " · " + esc(tags.join(" · ")) : "") + "</small></span></button>";
+      return '<button type="button" class="pp-chip c' + (i % 8) + '" data-pessoa="' + p.id + '" title="Editar ' + esc(p.nome) + '"><span class="ini">' + esc(iniciais(pc.nome)) + "</span><span><b>" + esc(pc.nome) + '</b><small><span class="' + (over ? "over" : "") + '">' + horas(pc.horas) + "</span>" + (calc.ciclo && calc.ciclo[i].difere ? ' <span class="media">(média ' + horas(calc.ciclo[i].media) + ")</span>" : "") + (p.funcao ? " · " + esc(p.funcao) : "") + (tags.length ? " · " + esc(tags.join(" · ")) : "") + "</small></span></button>";
     }).join("");
     $("#equipeStrip").innerHTML = h + '<button type="button" class="pp-chip add" id="btnAddPessoa2"><span class="ini"><svg class="ic"><use href="#i-plus"/></svg></span><span><b>Adicionar</b><small>pessoa na equipe</small></span></button>';
   }
@@ -1461,7 +1589,7 @@
         else h += "<td" + hj + '><button type="button" class="cell livre' + err + '"' + attr + "><b>Reserva</b><small>sem turno</small></button></td>";
       });
       var pct = Math.min(100, Math.round(pc.horas / R.jornadaSemanal * 100));
-      h += '<td class="h' + (pc.horas > R.jornadaSemanal + 1e-9 ? " over" : "") + '"><b>' + horas(pc.horas) + '</b><span class="hbar" title="' + horas(pc.horas) + " de " + horas(R.jornadaSemanal) + '"><i style="width:' + pct + '%"></i></span></td></tr>';
+      h += '<td class="h' + (pc.horas > R.jornadaSemanal + 1e-9 ? " over" : "") + '"><b>' + horas(pc.horas) + '</b><span class="hbar" title="' + horas(pc.horas) + " de " + horas(R.jornadaSemanal) + '"><i style="width:' + pct + '%"></i></span>' + (calc.ciclo && calc.ciclo[i].difere ? '<small class="media" title="Média das semanas A e B: ' + horas(calc.ciclo[i].A) + " na A e " + horas(calc.ciclo[i].B) + ' na B">média ' + horas(calc.ciclo[i].media) + "</small>" : "") + "</td></tr>";
     });
     h += "</tbody>" + tfootCobertura(calc);
     $("#grid").innerHTML = h;
@@ -1521,23 +1649,95 @@
   function textoPico(x) { return NOME_DIA[x.d] + " " + falada(x.ini) + "–" + falada(x.fim) + ": " + (x.def === 1 ? "falta 1 " : "faltam " + x.def + " ") + x.funcao; }
   function horasPico(c) { return c.picos.reduce(function (t, x) { return t + x.def * (x.fim - x.ini) / 60; }, 0); }
 
-  // Integrais com horas fora da maioria (a regra é horas iguais): nome, horas e o motivo.
-  function textosHorasDiferentes(s, calc) {
+  // Horas de cada pessoa nas semanas A e B e a média por semana (A e B se alternam no rodízio).
+  function horasCiclo(s, v) {
+    var cs = SEMANAS.map(function (w) { return calcular(s, v, w); });
+    return s.equipe.map(function (p, i) {
+      var hs = cs.map(function (c) { return c.pessoas[i].horas; });
+      return { id: p.id, A: hs[0], B: hs[1], media: (hs[0] + hs[1]) / 2, difere: Math.abs(hs[0] - hs[1]) > 0.01 };
+    });
+  }
+  function integralCheio(p, v) { return !parcial(p, v) && !jornadaPropria(p, v); }
+
+  // Dias em que o turno de quem é tempo integral sai mais curto que a jornada do dia (domingo de 6,5 h, sábado
+  // de 4 h…): menor turno do dia e quantos turnos desse dia as integrais fazem nas semanas A e B, por pessoa.
+  function diasCurtos(s, v) {
+    var J = VERSOES[v].jornadaDiariaMax, out = [];
+    DIAS.forEach(function (d) {
+      if (!s.funcionamento[d]) return;
+      var menor = Infinity, curto = false, n = 0, porPessoa = {};
+      s.equipe.forEach(function (p) {
+        if (!integralCheio(p, v)) return;
+        SEMANAS.forEach(function (w) {
+          var c = s.escalas[v][w] ? celula(s, v, w, p.id, d) : null;
+          if (!c || c.tipo !== "turno") return;
+          var t = trab(c, s); menor = Math.min(menor, t); n++;
+          if (t < J - 0.01) { curto = true; porPessoa[p.id] = (porPessoa[p.id] || 0) + 1; }
+        });
+      });
+      if (curto) out.push({ d: d, h: menor, n: n, porPessoa: porPessoa });
+    });
+    return out;
+  }
+  var listaE = function (a) { return a.length > 1 ? a.slice(0, -1).join(", ") + " e " + a[a.length - 1] : a.join(""); };
+  // "o domingo (6,5 h)" / "o sábado (4 h) e o domingo (6,5 h)"
+  function textoDiasCurtos(cur) {
+    return listaE(cur.map(function (x) { return (x.d === "sab" || x.d === "dom" ? "o " : "a ") + NOME_DIA[x.d].toLowerCase() + " (" + horas(x.h) + ")"; }));
+  }
+
+  // Integrais com horas fora da maioria (a regra é horas iguais): nome, horas e o motivo. Compara a média das
+  // semanas A e B: quem pega o dia curto numa semana e não na outra fica igual aos colegas no ciclo.
+  function textosHorasDiferentes(s, calc, ciclo) {
     var v = s.versao, ints = [];
-    s.equipe.forEach(function (p, i) { if (!parcial(p, v) && !jornadaPropria(p, v) && calc.pessoas[i]) ints.push({ p: p, h: Math.round(calc.pessoas[i].horas * 100) / 100, nome: calc.pessoas[i].nome }); });
+    ciclo = ciclo || horasCiclo(s, v);
+    s.equipe.forEach(function (p, i) { if (integralCheio(p, v) && calc.pessoas[i]) ints.push({ p: p, h: Math.round(ciclo[i].media * 100) / 100, nome: calc.pessoas[i].nome }); });
     if (ints.length < 2) return [];
     var cont = {}, moda = null;
     ints.forEach(function (x) { cont[x.h] = (cont[x.h] || 0) + 1; if (moda === null || cont[x.h] > cont[moda]) moda = x.h; });
     // Empate no mais comum: não dá para dizer quem está fora do padrão.
     if (Object.keys(cont).filter(function (k) { return cont[k] === cont[moda]; }).length > 1) return [];
-    var lista = function (a) { return a.length > 1 ? a.slice(0, -1).join(", ") + " e " + a[a.length - 1] : a.join(""); };
-    return ints.filter(function (x) { return Math.abs(x.h - moda) > 0.01; }).map(function (x) {
-      var bloq = (x.p.naoPode || []).filter(function (d) { return s.funcionamento[d]; });
-      var motivo = x.h > moda ? "turno mais longo ou dia a mais que os colegas"
-        : bloq.length ? "não pode " + lista(DIAS.filter(function (d) { return bloq.indexOf(d) >= 0; }).map(function (d) { return NOME_DIA[d].toLowerCase(); }))
+    var cur = diasCurtos(s, v), nCurtos = function (id) { return cur.reduce(function (t, x) { return t + (x.porPessoa[id] || 0); }, 0); };
+    var curModa = ints.filter(function (x) { return Math.abs(x.h - moda) <= 0.01; }).map(function (x) { return nCurtos(x.p.id); });
+    var mediaCurModa = curModa.reduce(function (a, b) { return a + b; }, 0) / curModa.length;
+    var semDividir = !cur.length ? "" : cur.length === 1
+      ? textoDiasCurtos(cur).replace(/ \(.*\)$/, "") + " tem turno mais curto (" + horas(cur[0].h) + ") e " + (cur[0].n % ints.length
+        ? "são " + cur[0].n + " turnos nesse dia nas semanas A e B para " + ints.length + " pessoas: não dá para dividir igual"
+        : "os dias que cada um não pode ou a folga fixa não deixam dividir esse turno igual nas semanas A e B")
+      : "os turnos mais curtos de " + textoDiasCurtos(cur).replace(/\bo /g, "") + " não se dividem igual entre as " + ints.length + " pessoas nas semanas A e B";
+    var reserva = function (id) { return SEMANAS.some(function (w) { return DIAS.some(function (d) { return s.funcionamento[d] && celula(s, v, w, id, d).tipo === "livre"; }); }); };
+    var grupos = [];
+    ints.filter(function (x) { return Math.abs(x.h - moda) > 0.01; }).forEach(function (x) {
+      var bloq = (x.p.naoPode || []).filter(function (d) { return s.funcionamento[d]; }), nc = nCurtos(x.p.id);
+      var motivo = bloq.length ? "não pode " + listaE(DIAS.filter(function (d) { return bloq.indexOf(d) >= 0; }).map(function (d) { return NOME_DIA[d].toLowerCase(); }))
+        : x.h < moda && reserva(x.p.id) ? "sem turno possível nos outros dias (descanso de 11 h ou limite da semana)"
+        : cur.length && x.h < moda && x.p.folgaFixa && nc > mediaCurModa ? "folga fixa " + prep(x.p.folgaFixa) + ", então pega mais vezes " + textoDiasCurtos(cur)
+        : cur.length ? semDividir + (x.h > moda ? ", e quem pega menos esse turno soma mais horas" : ", e quem pega mais esse turno soma menos horas")
+        : x.h > moda ? "turno mais longo ou dia a mais que os colegas"
         : "sem turno possível nos outros dias (descanso de 11 h ou limite da semana)";
-      return "Horas diferentes: " + x.nome + " " + horas(x.h) + ", os demais " + horas(moda) + ". Motivo: " + motivo + ".";
+      var g = grupos.filter(function (y) { return y.motivo === motivo; })[0];
+      if (!g) grupos.push(g = { motivo: motivo, hs: [] });
+      var sub = g.hs.filter(function (y) { return Math.abs(y.h - x.h) <= 0.01; })[0];
+      if (sub) sub.nomes.push(x.nome); else g.hs.push({ h: x.h, nomes: [x.nome] });
     });
+    return grupos.map(function (g) {
+      return "Horas diferentes: " + g.hs.map(function (y) { return listaE(y.nomes) + " " + horas(y.h); }).join(", ") + " por semana na média, os demais " + horas(moda) + ". Motivo: " + g.motivo + ".";
+    });
+  }
+
+  // Nota da grade: as horas mudam de uma semana para a outra, mas no ciclo A+B são iguais para todo o tempo integral.
+  function textoNotaCiclo(s, v, ciclo) {
+    var ints = s.equipe.map(function (p, i) { return { p: p, c: ciclo[i] }; }).filter(function (x) { return integralCheio(x.p, v); });
+    if (ints.length < 2 || !ints.some(function (x) { return x.c.difere; })) return "";
+    var ms = ints.map(function (x) { return x.c.A + x.c.B; });
+    if (Math.max.apply(null, ms) - Math.min.apply(null, ms) > 0.01) return "";
+    var cur = diasCurtos(s, v);
+    if (!cur.length) return "";
+    var um = cur.length === 1, x = cur[0], abre = um ? dur({ inicio: s.funcionamento[x.d].abre, fim: s.funcionamento[x.d].fecha }) : 0;
+    var inicio = um && abre < VERSOES[v].jornadaDiariaMax + 0.01
+      ? (x.d === "sab" || x.d === "dom" ? "No " : "Na ") + NOME_DIA[x.d].toLowerCase() + " a loja abre só " + horas(abre) + ", então quem trabalha nesse dia faz um turno mais curto (" + horas(x.h) + ")"
+      : "O turno é mais curto em " + textoDiasCurtos(cur) + ", então quem trabalha " + (um ? "nesse dia" : "nesses dias") + " faz menos horas na semana";
+    return inicio + ". As horas mudam de uma semana para a outra porque o rodízio troca quem pega esse turno; somando as semanas A e B, todo mundo do tempo integral fica com " +
+      horas(ms[0]) + " (média de " + horas(ms[0] / 2) + " por semana).";
   }
 
   function renderAlertas(calc, cus) {
@@ -1575,7 +1775,7 @@
     if (sobraDia.length) li.push("<li>" + esc("Sobra gente: " + sobraDia.map(function (d) {
       return NOME_DIA[d].toLowerCase() + " tem " + calc.trabalhandoNoDia[d] + " pessoas para " + pessoasNecessarias(state, d) + " necessárias";
     }).join(", ") + ". A equipe comporta folga extra ou férias sem contratar. Os turnos a mais estão marcados na grade: dá para manter, deixar de reserva ou usar no banco de horas.") + "</li>");
-    textosHorasDiferentes(state, calc).forEach(function (t) { li.push("<li>" + esc(t) + "</li>"); });
+    textosHorasDiferentes(state, calc, calc.ciclo || horasCiclo(state, state.versao)).forEach(function (t) { li.push("<li>" + esc(t) + "</li>"); });
     var ba = state.briefingAplicado;
     if (ba) {
       if (ba.falhou) li.push("<li>" + esc("As restrições do briefing não foram aplicadas automaticamente (dias que não pode, folgas, quem não folga junto). Confira cada pessoa em Equipe, no fim da página.") + "</li>");
@@ -2262,7 +2462,7 @@
 
   function contextoIA(s) {
     s = s || state;
-    var R = VERSOES[s.versao], m = metricas(s), c = m.calc;
+    var R = VERSOES[s.versao], m = metricas(s), c = m.calc, ciclo = horasCiclo(s, s.versao);
     return {
       versao: s.versao, semana: s.semana,
       regras: { jornadaSemanal: R.jornadaSemanal, jornadaDiariaMax: R.jornadaDiariaMax, almocoForaDaJornada: fora(s), intervaloMin: imin(s) },
@@ -2273,7 +2473,7 @@
       equipe: s.equipe.map(function (p) { return { id: p.id, nome: p.nome, funcao: p.funcao, salario: p.salario || 0, horas: parcial(p, s.versao) || jornadaPropria(p, s.versao) ? Number(p.horas) || 0 : 0, horasDia: Number(p.horasDia) || 0, folgaFixa: p.folgaFixa || "", naoPode: p.naoPode || [], sexo: p.sexo || "", naoFolgaCom: p.naoFolgaCom || [] }; }),
       custos: s.custos,
       grade: s.equipe.map(function (p, i) {
-        return { pessoaId: p.id, nome: p.nome, horasSemana: c.pessoas[i].horas, dias: DIAS.reduce(function (o, d) {
+        return { pessoaId: p.id, nome: p.nome, horasSemana: c.pessoas[i].horas, horasMediaAeB: Math.round(ciclo[i].media * 100) / 100, dias: DIAS.reduce(function (o, d) {
           var x = celula(s, s.versao, s.semana, p.id, d);
           o[d] = x.tipo === "turno" ? x.inicio + "-" + x.fim + (textoAlmoco(x, s) ? " (" + textoAlmoco(x, s) + ")" : "") : x.tipo === "livre" ? "reserva" : x.tipo; return o;
         }, {}) };
@@ -2292,11 +2492,12 @@
 
   // Para a conferência da IA: a grade montada nas semanas A e B, com o que falta e os pontos fora da lei de cada uma.
   function semanasIA(s) {
+    var ciclo = horasCiclo(s, s.versao);
     return SEMANAS.reduce(function (o, w) {
       var c = calcular(s, s.versao, w);
       o[w] = {
         grade: s.equipe.map(function (p, i) {
-          return { pessoaId: p.id, nome: p.nome, horasSemana: c.pessoas[i].horas, dias: DIAS.reduce(function (q, d) {
+          return { pessoaId: p.id, nome: p.nome, horasSemana: c.pessoas[i].horas, horasMediaAeB: Math.round(ciclo[i].media * 100) / 100, dias: DIAS.reduce(function (q, d) {
             var x = celula(s, s.versao, w, p.id, d);
             q[d] = x.tipo === "turno" ? x.inicio + "-" + x.fim + (textoAlmoco(x, s) ? " (" + textoAlmoco(x, s) + ")" : "") : x.tipo === "livre" ? "reserva" : x.tipo; return q;
           }, {}) };
