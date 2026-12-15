@@ -820,6 +820,7 @@
       repararVirada(s, v);
       repararPicos(s, v);
       equalizarCiclo(s, v);
+      apararParaIgualar(s, v);
     });
   }
 
@@ -988,6 +989,85 @@
     }
   }
 
+  // Somas das semanas A e B que os reparos não podem piorar: horas de pico descobertas, pontos fora da lei, horas sem cobertura.
+  function estadoCiclo(s, v) {
+    var o = { pico: 0, erros: 0, falta: 0 };
+    SEMANAS.forEach(function (w) { var c = calcular(s, v, w); o.pico += horasPico(c); o.erros += c.erros.length; o.falta += c.falta; });
+    return o;
+  }
+
+  // Quem é tempo integral sem restrição que explique menos horas (dia que não pode, folga fixa, dia de reserva).
+  function semRestricao(s, v, p) {
+    return integralCheio(p, v) && !(p.naoPode || []).some(function (d) { return s.funcionamento[d]; }) && !(p.folgaFixa && s.funcionamento[p.folgaFixa]) &&
+      !SEMANAS.some(function (w) { return DIAS.some(function (d) { return s.funcionamento[d] && celula(s, v, w, p.id, d).tipo === "livre"; }); });
+  }
+
+  // Quando a conta do dia curto não fecha (ex.: 6 domingos curtos para 8 pessoas), quem ficou com mais horas no
+  // ciclo A+B tem os turnos aparados até o total do colega com menos: entra mais tarde ou sai mais cedo, de 6 em
+  // 6 minutos (o resto, menor, no fim), espalhado pelos turnos das duas semanas, e só onde os outros já cobrem o horário (pessoas, picos e
+  // funções). O intervalo continua o mesmo; se não der para aparar tudo sem abrir buraco, o aviso explica.
+  function apararParaIgualar(s, v) {
+    var E = s.escalas[v];
+    if (!SEMANAS.every(function (w) { return E[w]; })) return;
+    var ids = s.equipe.filter(function (p) { return !parcial(p, v) && SEMANAS.every(function (w) { return E[w][p.id]; }); }).map(function (p) { return p.id; });
+    var G = s.equipe.filter(function (p) { return ids.indexOf(p.id) >= 0 && semRestricao(s, v, p); });
+    if (G.length < 2) return;
+    var total = function (id) { return SEMANAS.reduce(function (t, w) { return t + DIAS.reduce(function (u, d) { var c = celula(s, v, w, id, d); return u + (c.tipo === "turno" ? trab(c, s) : 0); }, 0); }, 0); };
+    var T = Math.min.apply(null, G.map(function (p) { return total(p.id); }));
+    var funcDe = {};
+    s.equipe.forEach(function (p) { funcDe[p.id] = normFuncao(p.funcao); });
+    var base = estadoCiclo(s, v);
+    G.forEach(function (p) {
+      var M = Math.round((total(p.id) - T) * 60);
+      if (M < 1) return;
+      var guarda = SEMANAS.map(function (w) { return clone(E[w][p.id]); }), nota0 = notaCiclo(s, v, p, ids);
+      var turnos = [];
+      SEMANAS.forEach(function (w) { DIAS.forEach(function (d) { var c = E[w][p.id][d]; if (c && c.tipo === "turno" && s.funcionamento[d]) turnos.push({ w: w, d: d, corte: 0 }); }); });
+      // Corta 6 min de um lado do turno, se quem fica cobre cada meia hora tocada (folga = sobra mínima nesses blocos).
+      var cortar = function (t, lado, passo) {
+        var g = E[t.w], c = g[p.id][t.d], a = min(s.funcionamento[t.d].abre), x = faixaTurno(c, a), L = pausaMin(c, s);
+        var ni = lado === "ini" ? x[0] + passo : x[0], nf = lado === "fim" ? x[1] - passo : x[1];
+        var c2 = clone(c); c2.inicio = hhmm(ni % 1440); c2.fim = hhmm(nf % 1440); c2.aparado = true;
+        if (pausaMin(c2, s) !== L) return null;
+        if (L >= 60) {
+          var al = almocoIni(c, s, x[0], x[1]);
+          if (al < ni + 60 || al + L > nf - 60) return null;
+          c2.almoco = hhmm(al % 1440);
+        }
+        var r0 = lado === "ini" ? x[0] : nf, r1 = lado === "ini" ? ni : x[1], dn = diaNec(s, t.d), folga = Infinity;
+        for (var b = a + Math.floor((r0 - a) / 30) * 30; b < r1; b += 30) {
+          var nb = necessidadeBloco(dn, b), outros = 0, porF = {};
+          Object.keys(g).forEach(function (id) {
+            var cq = id === p.id ? null : g[id][t.d];
+            if (!cq || cq.tipo !== "turno" || !presencas(cq, s, a).some(function (y) { return y[0] <= b && b < y[1]; })) return;
+            outros++;
+            if (funcDe[id]) porF[funcDe[id]] = (porF[funcDe[id]] || 0) + 1;
+          });
+          folga = Math.min(folga, outros - nb.total);
+          Object.keys(nb.porFuncao).forEach(function (k) { folga = Math.min(folga, (porF[k] || 0) - nb.porFuncao[k]); });
+        }
+        return folga < 0 ? null : { c: c2, folga: folga };
+      };
+      while (M >= 1) {
+        var passo = Math.min(6, M);
+        // Primeiro o turno menos aparado (corte espalhado); no turno, o lado com mais gente sobrando (a hora da troca).
+        var feito = turnos.slice().sort(function (x, y) { return x.corte - y.corte; }).some(function (t) {
+          var op = ["fim", "ini"].map(function (l) { return cortar(t, l, passo); }).filter(Boolean).sort(function (x, y) { return y.folga - x.folga; })[0];
+          if (!op) return false;
+          E[t.w][p.id][t.d] = op.c; t.corte += passo; M -= passo;
+          return true;
+        });
+        if (!feito) break;
+      }
+      var e2 = estadoCiclo(s, v);
+      if (notaCiclo(s, v, p, ids) > nota0 || e2.erros > base.erros || e2.pico > base.pico + 0.01 || e2.falta > base.falta + 0.01) {
+        SEMANAS.forEach(function (w, k) { E[w][p.id] = guarda[k]; });
+        return;
+      }
+      base = e2;
+    });
+  }
+
   // Horas iguais no ciclo A+B: quem trabalha o dia curto (domingo de 6,5 h, sábado de 4 h…) faz menos horas
   // nessa semana. O motor monta A e B separadas e pode dar o dia curto sempre às mesmas pessoas. Troca entre duas
   // pessoas de tempo integral os turnos de 1 ou 2 dias da mesma semana (o dia continua com os mesmos turnos, a
@@ -1005,11 +1085,7 @@
     integ.forEach(function (p) { tot[p.id] = horasDe("A", p.id) + horasDe("B", p.id); notas[p.id] = notaCiclo(s, v, p, ids); });
     var espalho = function () { var h = integ.map(function (p) { return tot[p.id]; }); return Math.max.apply(null, h) - Math.min.apply(null, h); };
     if (espalho() < 0.01) return;
-    var estado = function () {
-      var o = { pico: 0, erros: 0, falta: 0 };
-      SEMANAS.forEach(function (w) { var c = calcular(s, v, w); o.pico += horasPico(c); o.erros += c.erros.length; o.falta += c.falta; });
-      return o;
-    };
+    var estado = function () { return estadoCiclo(s, v); };
     var base = estado(), dias = montarDias(s.funcionamento, regrasMotor(s, v));
     // Reserva que sobrou porque nenhum turno do dia dá 11 h de descanso com o dia vizinho: troca o turno do vizinho
     // com o de um colega (mesmas horas, o dia continua com os mesmos turnos) e põe a pessoa no dia livre.
@@ -1414,6 +1490,8 @@
     renderExplica(calc);
     var nota = "Semana " + state.semana + ": quem folga no fim de semana alterna entre as semanas A e B. " + (fora(state) ? "Cada turno tem a jornada de trabalho + " + hm(imin(state) / 60) + " de almoço, marcado no cartão (alm.): o almoço não conta como trabalho e foi escalonado para não esvaziar o balcão." : "Intervalo de refeição (1 h para turnos acima de 6 h) fica dentro do turno e não conta como trabalho: combine o horário para não esvaziar o balcão.");
     var nc = textoNotaCiclo(state, state.versao, calc.ciclo);
+    var E = state.escalas[state.versao], aparou = SEMANAS.some(function (w) { return E[w] && Object.keys(E[w]).some(function (id) { return DIAS.some(function (d) { return E[w][id][d] && E[w][id][d].aparado; }); }); });
+    if (aparou) nc = (nc ? nc + " " : "") + "Para todos ficarem com as mesmas horas, alguns turnos começam mais tarde ou terminam mais cedo, só no horário em que já tem gente de sobra.";
     $("#gradeNota").innerHTML = esc(nota) + (nc ? '<span class="nota-ciclo" id="notaCiclo">' + esc(nc) + "</span>" : "");
   }
 

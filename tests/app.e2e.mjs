@@ -1078,7 +1078,7 @@ try {
           const ints = s.equipe.map((p, i) => i).filter(i => !s.equipe[i].horas && !s.equipe[i].horasDia);
           const tot = ints.map(i => Math.round((cA.pessoas[i].horas + cB.pessoas[i].horas) * 100) / 100);
           const livres = ints.flatMap(i => ["A", "B"].flatMap(w => D.filter(d => s.escalas[v][w][s.equipe[i].id][d].tipo === "livre")));
-          out[k][v] = { tot, espalho: Math.round((Math.max(...tot) - Math.min(...tot)) * 100) / 100, livres: livres.length, erros: cA.erros.length + cB.erros.length };
+          out[k][v] = { tot, espalho: Math.round((Math.max(...tot) - Math.min(...tot)) * 100) / 100, livres: livres.length, erros: cA.erros.length + cB.erros.length, falta: cA.falta + cB.falta };
         }
       }
       return out;
@@ -1086,9 +1086,9 @@ try {
     for (const v of ["42", "40"]) {
       ok(r31.padaria[v].espalho < 0.01 && !r31.padaria[v].erros, `padaria do cliente ${v} h: integrais com o mesmo total em A+B (${r31.padaria[v].tot.join(", ")})`);
       ok(r31.bairro[v].espalho < 0.01 && !r31.bairro[v].erros, `loja com sábado curto ${v} h: mesmo total em A+B (${r31.bairro[v].tot.join(", ")})`);
-      // 6 domingos curtos para 8 pessoas: a conta não fecha, mas ninguém pega 2 domingos enquanto outro fica sem.
-      ok(r31.oito[v].espalho <= 2.5 && !r31.oito[v].erros, `8 integrais e 6 domingos curtos ${v} h: diferença de no máximo um domingo (${r31.oito[v].tot.join(", ")})`);
-      ok(!r31.sabado[v].livres && r31.sabado[v].espalho <= 3 && !r31.sabado[v].erros, `sábado e domingo curtos ${v} h: ninguém de reserva e diferença pequena (${r31.sabado[v].tot.join(", ")})`);
+      // 6 domingos curtos para 8 pessoas: a conta não fecha, então quem ficaria sem domingo tem os turnos aparados onde sobra gente.
+      ok(r31.oito[v].espalho < 0.01 && !r31.oito[v].erros && r31.oito[v].falta === 0, `8 integrais e 6 domingos curtos ${v} h: mesmo total em A+B, sem buraco (${r31.oito[v].tot.join(", ")}; falta ${r31.oito[v].falta})`);
+      ok(!r31.sabado[v].livres && r31.sabado[v].espalho < 0.01 && !r31.sabado[v].erros && r31.sabado[v].falta === 0, `sábado e domingo curtos ${v} h: ninguém de reserva e mesmo total em A+B (${r31.sabado[v].tot.join(", ")})`);
     }
 
     const p31 = await ctx.newPage();
@@ -1119,12 +1119,13 @@ try {
     ok(/Horas diferentes: Alice [\d,]+ h por semana na média, os demais [\d,]+ h\. Motivo: não pode segunda, terça e quarta\./.test(al31b), "aviso de horas diferentes continua para quem não pode vários dias: " + al31b.slice(-400));
     ok(!/somando as semanas A e B, todo mundo/.test(await p31.textContent("#gradeNota")), "sem a nota de horas iguais quando o ciclo não fecha");
 
-    // 8 integrais e 6 domingos curtos: o aviso explica que a conta não fecha.
+    // 8 integrais e 6 domingos curtos: turnos aparados, nota explica e nenhum aviso de horas diferentes.
     await p31.goto(BASE + "/app/#d=" + Buffer.from(JSON.stringify(e31b)).toString("base64url"));
     await p31.reload();
     await p31.waitForSelector("#grid button.cell");
-    const al31c = await p31.textContent("#alertas");
-    ok(/Horas diferentes: [^.]+ por semana na média, os demais [\d,]+ h\. Motivo: o domingo tem turno mais curto \([\d,]+ h\) e são 6 turnos nesse dia nas semanas A e B para 8 pessoas: não dá para dividir igual/.test(al31c), "aviso explica que 6 domingos curtos não se dividem entre 8 pessoas: " + al31c.slice(-400));
+    ok(!/Horas diferentes/.test(await p31.textContent("#alertas")), "8 integrais e 6 domingos curtos: sem aviso de horas diferentes");
+    ok(/Para todos ficarem com as mesmas horas, alguns turnos começam mais tarde ou terminam mais cedo, só no horário em que já tem gente de sobra\./.test(await p31.textContent("#gradeNota")), "nota explica os turnos aparados");
+    ok(/somando as semanas A e B, todo mundo do tempo integral fica com 81,6 h/.test(await p31.textContent("#gradeNota")), "nota dá o total A+B depois de aparar");
     await p31.close();
   }
 
