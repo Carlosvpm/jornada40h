@@ -532,6 +532,38 @@ try {
     await cb.close();
   }
 
+  console.log("9c. convenção coletiva lida pela IA (sem crédito, 3 por dia)");
+  {
+    ok((await post("/painel/api/ia/convencao", { texto: "x".repeat(300) })).status === 401, "convenção sem sessão → 401");
+    const cc = await (await browser.newContext()).newPage();
+    await liberar("cct@exemplo.com", { estado });
+    await entrarPelaTela(cc, "cct@exemplo.com");
+    const saldoC = () => db.prepare("SELECT COALESCE(SUM(m.delta),0) AS s FROM usuarios u LEFT JOIN creditos_mov m ON m.usuario_id = u.id WHERE u.email = ?").get("cct@exemplo.com").s;
+    const s0 = saldoC();
+    const envia = (conteudo, tipo, nome) => cc.evaluate(([c, t, n]) => {
+      const fd = new FormData(); fd.append("arquivo", new Blob([c], { type: t }), n);
+      return fetch("/painel/api/ia/convencao", { method: "POST", body: fd }).then(async r => ({ status: r.status, corpo: await r.json() }));
+    }, [conteudo, tipo, nome]);
+    const texto = () => cc.evaluate(t => fetch("/painel/api/ia/convencao", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ texto: t }) })
+      .then(async r => ({ status: r.status, corpo: await r.json() })), "Cláusula 12ª. Intervalo de duas horas. ".repeat(20));
+    ok((await envia("isto não é pdf", "text/plain", "cct.txt")).status === 400, "convenção: arquivo que não é PDF → 400");
+    ok((await envia("<html>falso</html>", "application/pdf", "cct.pdf")).status === 400, "convenção: PDF falso (sem %PDF-) → 400");
+    const r1 = await envia("%PDF-1.4\n% teste\n%%EOF\n", "application/pdf", "cct.pdf");
+    const c = r1.corpo.convencao || {};
+    ok(r1.status === 200 && c.registro === "MG001068/2025" && Array.isArray(c.regras) && Array.isArray(c.outras) && c.outras.length === 2,
+      "convenção: PDF lido devolve nome, registro, regras e outras: " + JSON.stringify(r1).slice(0, 300));
+    ok(JSON.stringify(c.regras.map(r => r.tipo)) === '["intervaloMin","domingoMulher","adicionalHE","pisoSalarial"]' && c.regras[1].valor === false && c.regras[0].valor === 120,
+      "convenção: só os tipos que a escala aplica (tipo desconhecido sai): " + JSON.stringify(c.regras.map(r => [r.tipo, r.valor])));
+    ok((await texto()).status === 200, "convenção: texto colado → 200");
+    ok((await texto()).status === 200, "convenção: 3ª leitura do dia → 200");
+    const r4 = await texto();
+    ok(r4.status === 429 && /3 convenções hoje/.test(r4.corpo.erro || ""), "convenção: 4ª leitura do dia → 429: " + JSON.stringify(r4));
+    ok(saldoC() === s0, "convenção: não gasta crédito");
+    const usos = db.prepare("SELECT COUNT(*) AS n FROM uso_ia i JOIN usuarios u ON u.id = i.usuario_id WHERE u.email = ? AND i.etapa = 'convencao' AND i.ok = 1").get("cct@exemplo.com").n;
+    ok(usos === 3, "convenção: uso registrado em uso_ia: " + usos);
+    await cc.close();
+  }
+
   console.log("10. celular");
   const m = await browser.newPage({ viewport: { width: 390, height: 844 } });
   await m.goto(BASE + "/painel/login");

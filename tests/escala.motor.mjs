@@ -118,6 +118,17 @@ const mulheres = (lista, idx, extra = {}) => lista.map((n, i) => Object.assign({
   ok(!!s && s.avisos.some(a => /Ana trabalha 4 dias nesta semana para folgar no domingo/.test(a)), "abre 5 dias com domingo: folga no domingo e aviso");
 }
 
+{
+  // Convenção coletiva que tira o art. 386 (regras.domingoMulher false): mesma escala de quem não marcou o sexo.
+  const semRegra = { ...V42, domingoMulher: false };
+  const iguais = ["A", "B"].every(w => JSON.stringify(monta(MERCADO, mulheres(NOVE, [0, 1, 2, 3]), w, semRegra).grade.map(l => l.dias)) ===
+    JSON.stringify(monta(MERCADO, mulheres(NOVE, []), w).grade.map(l => l.dias)));
+  ok(iguais, "convenção sem art. 386: mulheres no rodízio comum, sem alternância por sexo");
+  const cinco = func(["seg", "ter", "qua", "qui", "dom"], "08:00", "16:00", 1);
+  const r = ["A", "B"].map(w => monta(cinco, mulheres(["Ana", "Bia", "Caio"], [0]), w, semRegra));
+  ok(!r.some(s => s.avisos.some(a => /para folgar no domingo/.test(a))), "convenção sem art. 386: sem folga forçada no domingo");
+}
+
 console.log("4. revisão final");
 {
   const eq = ["Ana", "Bia", "Cris", "Duda", "Edu", "Fabio"].map(n => Object.assign({ nome: n },

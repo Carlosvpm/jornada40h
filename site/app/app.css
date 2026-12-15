@@ -543,6 +543,18 @@ input:disabled { background: var(--surface-2); color: var(--faint); box-shadow: 
 .tbl .chk { display: flex; align-items: center; gap: 6px; color: var(--text); font-weight: 500; font-size: 13px; }
 .cfg-int { display: block; max-width: 420px; margin-top: 14px; }
 .cfg-int select { max-width: 140px; display: block; }
+.cct { margin-top: 18px; }
+.cct textarea { display: block; width: 100%; margin-top: 6px; resize: vertical; min-height: 70px; font: 500 13.5px/1.5 var(--sans); }
+.cct input[type=file] { display: block; margin-top: 6px; font-size: 13px; max-width: 100%; }
+.cct-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 10px; }
+.cct-lida { border: 1px solid var(--line); border-radius: 10px; padding: 12px; margin-top: 8px; }
+.cct-lida h4 { margin: 0 0 4px; font-size: 14px; }
+.cct-lida ul { margin: 6px 0 0; padding-left: 0; list-style: none; }
+.cct-lida li { margin: 4px 0; font-size: 13.5px; }
+.cct-lida .chk { display: flex; gap: 8px; align-items: flex-start; color: var(--text); font-weight: 500; }
+.cct-outras { padding-left: 18px !important; list-style: disc !important; }
+.cct-err { color: var(--red); font-size: 13px; margin: 8px 0 0; }
+.ob-sec input[type=file] { display: block; margin-top: 6px; font-size: 13px; max-width: 100%; }
 .regen { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 22px; padding-top: 16px; border-top: 1px solid var(--line); }
 .regen .muted { font-size: 12.5px; flex: 1 1 240px; }
 .foot { font-size: 12px; margin-top: 8px; color: var(--faint); }

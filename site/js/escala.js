@@ -360,7 +360,7 @@ function distribuirFolgas(funcionarios, dias, regras, semana, avisos) {
   // elas se alternam entre A e B (para todas folgarem no domingo a cada 2 semanas) e vêm primeiro no grupo.
   var metade = Math.ceil(funcionarios.length / 2);
   var grupo = semana === "B" ? funcionarios.slice(metade) : funcionarios.slice(0, metade);
-  var mulheres = dias.dom.aberto ? funcionarios.filter(function (p) { return p.sexo === "F"; }) : [];
+  var mulheres = dias.dom.aberto && regras.domingoMulher ? funcionarios.filter(function (p) { return p.sexo === "F"; }) : [];
   if (mulheres.length) {
     // Cada mulher vai para o grupo com menos mulheres (empate: A), salvo se lá já está alguém com quem
     // ela não pode folgar junto e o outro grupo não tem: aí vai para o outro.
@@ -380,7 +380,7 @@ function distribuirFolgas(funcionarios, dias, regras, semana, avisos) {
   // Mulher: folga no domingo na semana do grupo dela (CLT, art. 386), antes de qualquer outra folga e
   // mesmo que aperte a cobertura do domingo (a lei vem antes).
   grupo.forEach(function (p) {
-    if (p.sexo !== "F" || folgas[p.nome].dom) return;
+    if (p.sexo !== "F" || !regras.domingoMulher || folgas[p.nome].dom) return;
     if (juntoCom(p, "dom")) avisarPar(p, "dom", "a folga da mulher no domingo (CLT, art. 386) vem antes da regra de não folgar junto.");
     folgas[p.nome].dom = true;
     disponiveis.dom--;
@@ -577,6 +577,7 @@ function rotuloGrupo(grupo) {
 /**
  * Gera a escala semanal. Veja o README para o formato de entrada e saída.
  * Campos opcionais: regras.intervaloMin (60 ou 120: intervalo de quem trabalha mais de 6 h, com intervaloFora);
+ * regras.domingoMulher (false: convenção coletiva que tira a folga da mulher no domingo a cada 2 semanas, CLT art. 386);
  * por funcionário, horasDia (jornada própria: turno com essas horas de trabalho, se menor que jornadaDiariaMax)
  * e horasSemana (limite semanal dela, até jornadaSemanal).
  */
@@ -586,6 +587,8 @@ function gerarEscala(input) {
     jornadaSemanal: 40, jornadaDiariaMax: 8, folgasPorSemana: 2, intervaloMin: 60
   };
   if (input.regras) for (var k in input.regras) if (input.regras[k] != null) regras[k] = Number(input.regras[k]);
+  // Folga da mulher no domingo a cada 2 semanas (CLT, art. 386): ligada, salvo convenção que diga o contrário.
+  regras.domingoMulher = !(input.regras && input.regras.domingoMulher === false);
   var semana = String(input.semana || "A").toUpperCase() === "B" ? "B" : "A";
   var tipo = input.negocio && input.negocio.tipo ? input.negocio.tipo : "";
   var salario = Number(input.salarioMedio || (input.negocio && input.negocio.salarioMedio) || 0);

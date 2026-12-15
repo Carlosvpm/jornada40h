@@ -64,6 +64,8 @@
   function fora(s) { return !!s && s.intervalo === "fora"; }
   // Intervalo de refeição de quem trabalha mais de 6 h, escolhido pelo dono: 1 h (padrão) ou 2 h (CLT, art. 71).
   function imin(s) { return s && Number(s.intervaloMin) === 120 ? 120 : 60; }
+  // Folga da mulher no domingo a cada 2 semanas (CLT, art. 386): vale sempre, salvo convenção coletiva aplicada que diga o contrário.
+  function domMulher(s) { return !(s && s.regras && s.regras.domingoMulher === false); }
   function regrasMotor(s, v) { return { jornadaDiariaMax: VERSOES[v].jornadaDiariaMax, intervaloFora: fora(s), intervaloMin: imin(s) }; }
   function pausaMin(c, s) { return fora(s) ? intervaloDe(Math.round(dur(c) * 60), imin(s)) : 0; }
   function trab(c, s) { return dur(c) - pausaMin(c, s) / 60; }
@@ -195,6 +197,9 @@
     s.pendente = !!s.pendente;
     if (s.intervalo !== "fora" && s.intervalo !== "dentro") s.intervalo = undefined;
     s.intervaloMin = imin(s);
+    s.regras = { domingoMulher: domMulher(s) };
+    s.convencao = normConvencao(s.convencao);
+    if (!s.convencao) delete s.convencao;
     if (!s.escalas || !s.escalas["42"] || !s.escalas["40"]) { s.intervalo = s.intervalo || "fora"; gerarTudo(s); }
     return s;
   }
@@ -211,6 +216,107 @@
         if (q.naoFolgaCom.indexOf(p.id) < 0) q.naoFolgaCom.push(p.id);
       });
     });
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Convenção coletiva (CCT) anexada                                   */
+  /* ------------------------------------------------------------------ */
+
+  // A CLT vale sempre; a convenção só muda o que diz de forma expressa. Só estes tipos o painel sabe aplicar.
+  var TIPOS_CCT = ["intervaloMin", "domingoMulher", "adicionalHE", "pisoSalarial"];
+  function normConvencao(c) {
+    if (!c || typeof c !== "object") return null;
+    var t = function (v, n) { return typeof v === "string" ? v.slice(0, n) : ""; };
+    var vistos = {};
+    var regras = (Array.isArray(c.regras) ? c.regras : []).filter(function (r) {
+      if (!r || TIPOS_CCT.indexOf(r.tipo) < 0 || vistos[r.tipo]) return false;
+      vistos[r.tipo] = 1;
+      return r.tipo === "domingoMulher" || Number(r.valor) > 0;
+    }).map(function (r) {
+      return { tipo: r.tipo, valor: r.tipo === "domingoMulher" ? false : r.tipo === "intervaloMin" ? (Number(r.valor) === 120 ? 120 : 60) : Number(r.valor), texto: t(r.texto, 200), clausula: t(r.clausula, 60) };
+    });
+    var outras = (Array.isArray(c.outras) ? c.outras : []).filter(function (x) { return x && x.texto; }).slice(0, 12).map(function (x) { return { texto: t(x.texto, 300), clausula: t(x.clausula, 60) }; });
+    var aplicadas = (Array.isArray(c.aplicadas) ? c.aplicadas : []).filter(function (k, i, a) { return TIPOS_CCT.indexOf(k) >= 0 && a.indexOf(k) === i; });
+    return { nome: t(c.nome, 160) || "Convenção coletiva", registro: t(c.registro, 40), vigencia: t(c.vigencia, 80), categoria: t(c.categoria, 200), lidaEm: t(c.lidaEm, 30), regras: regras, outras: outras, aplicadas: aplicadas };
+  }
+
+  // "Intervalo de 2 h para refeição (cláusula 12ª)"
+  function textoRegraCct(r) {
+    var t = r.tipo === "intervaloMin" ? "Intervalo de " + hm(r.valor / 60) + " para refeição"
+      : r.tipo === "domingoMulher" ? "Mulheres no rodízio de domingo como os homens, sem a folga no domingo a cada 2 semanas"
+      : r.tipo === "adicionalHE" ? "Hora extra com adicional de " + r.valor + "%"
+      : "Piso salarial de " + brl2(r.valor);
+    return t + (r.clausula ? " (" + r.clausula + ")" : "");
+  }
+
+  // Aplica as regras escolhidas e monta a escala de novo. Devolve os textos do que mudou.
+  function aplicarConvencao(s, conv, tipos) {
+    conv = normConvencao(conv);
+    s.regras = { domingoMulher: true };
+    var feitas = [], textos = [];
+    conv.regras.forEach(function (r) {
+      if (tipos.indexOf(r.tipo) < 0) return;
+      if (r.tipo === "intervaloMin") s.intervaloMin = r.valor;
+      else if (r.tipo === "domingoMulher") s.regras.domingoMulher = false;
+      else if (r.tipo === "adicionalHE") s.custos.he = r.valor;
+      else if (r.valor > Number(s.custos.salario)) s.custos.salario = r.valor; // piso: só sobe o salário médio
+      else return;
+      feitas.push(r.tipo); textos.push(textoRegraCct(r));
+    });
+    conv.aplicadas = feitas;
+    conv.lidaEm = conv.lidaEm || new Date().toISOString().slice(0, 10);
+    s.convencao = conv;
+    if (s.briefingAplicado) { delete s.briefingAplicado.convencao; delete s.briefingAplicado.convencaoFalhou; }
+    gerarTudo(s); s.pendente = false;
+    return textos;
+  }
+
+  // PDF (File) ou texto colado → convenção lida pela IA (rota do painel). Rejeita com a mensagem para o dono.
+  function lerConvencaoIA(arquivo, texto) {
+    var op = arquivo ? (function () { var fd = new FormData(); fd.append("arquivo", arquivo); return { method: "POST", credentials: "same-origin", body: fd }; })()
+      : { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ texto: texto }) };
+    return fetch(PAINEL.ia + "/convencao", op).catch(function () { throw new Error("Sem conexão. Confira a internet e tente de novo."); }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (d) {
+        if (r.status === 401) { location.href = PAINEL.login; throw new Error("Entre de novo."); }
+        if (!r.ok || !d.convencao) throw new Error(d.erro || "Não foi possível ler a convenção. Tente de novo.");
+        var c = normConvencao(d.convencao); c.lidaEm = new Date().toISOString().slice(0, 10);
+        return c;
+      });
+    });
+  }
+  function erroArquivoCct(f) {
+    if (!f) return "";
+    if (f.type !== "application/pdf" && !/\.pdf$/i.test(f.name || "")) return "O arquivo da convenção precisa ser um PDF.";
+    if (f.size > 10 * 1024 * 1024) return "O PDF da convenção passa de 10 MB.";
+    return "";
+  }
+
+  var cctLida = null; // convenção lida e ainda não aplicada (card em "Negócio e equipe")
+  function renderCct() {
+    if (!(PAINEL && PAINEL.ia)) return;
+    $("#cct").hidden = false;
+    var c = cctLida || state.convencao, h = "";
+    if (c) {
+      var info = [c.registro && "Registro " + c.registro, c.vigencia && "Vigência " + c.vigencia, c.categoria].filter(Boolean).join(" · ");
+      h += '<div class="cct-lida"><h4>' + esc(c.nome) + "</h4>" + (info ? '<p class="muted sm">' + esc(info) + "</p>" : "");
+      h += c.regras.length ? "<p><b>O que muda na escala</b></p><ul>" + c.regras.map(function (r) {
+        var marcada = cctLida ? true : c.aplicadas.indexOf(r.tipo) >= 0;
+        var nota = r.tipo === "pisoSalarial" && r.valor <= Number(state.custos.salario) ? " — seu salário médio já é maior, não muda" : "";
+        return '<li><label class="chk"><input type="checkbox" data-cct-tipo="' + r.tipo + '"' + (marcada ? " checked" : "") + "> <span>" + esc(textoRegraCct(r) + nota) + "</span></label></li>";
+      }).join("") + "</ul>" : '<p class="muted sm">A convenção não muda nada que o painel aplica sozinho: vale a CLT.</p>';
+      if (c.outras.length) h += "<p><b>Outras regras da convenção — confira com seu contador</b></p><ul class=\"cct-outras\">" + c.outras.map(function (x) {
+        return "<li>" + esc(x.texto + (x.clausula ? " (" + x.clausula + ")" : "")) + "</li>";
+      }).join("") + "</ul>";
+      h += '<div class="cct-acts"><button type="button" class="b sm" data-cct="aplicar">Aplicar e montar a escala de novo</button>' +
+        (cctLida ? '<button type="button" class="b ghost sm" data-cct="descartar">Descartar</button>' : '<button type="button" class="b ghost sm" data-cct="remover">Remover convenção</button>') + "</div>";
+      if (!cctLida && c.aplicadas.length) h += '<p class="muted sm">Aplicada: ' + esc(c.regras.filter(function (r) { return c.aplicadas.indexOf(r.tipo) >= 0; }).map(textoRegraCct).join("; ")) + ".</p>";
+      h += "</div>";
+    }
+    if (!cctLida) h += '<div class="cct-form"><label>' + (state.convencao ? "Ler outra convenção (PDF)" : "PDF da convenção") + '<input type="file" id="cctArq" accept="application/pdf,.pdf"></label>' +
+      '<label>ou cole o texto<textarea id="cctTexto" rows="3" maxlength="200000" placeholder="Cole aqui o texto da convenção"></textarea></label>' +
+      '<div class="cct-acts"><button type="button" class="b ghost sm" data-cct="ler">Ler convenção</button><span class="muted sm" id="cctStatus"></span></div></div>';
+    h += '<p class="cct-err" id="cctErr" hidden></p>';
+    $("#cctConteudo").innerHTML = h;
   }
 
   var salvarTimer = null;
@@ -339,7 +445,7 @@
       salarioMedio: s.custos.salario,
       semana: sem,
       picos: picosMotor(s),
-      regras: { jornadaSemanal: VERSOES[v].jornadaSemanal, jornadaDiariaMax: VERSOES[v].jornadaDiariaMax, intervaloFora: fora(s), intervaloMin: imin(s) }
+      regras: { jornadaSemanal: VERSOES[v].jornadaSemanal, jornadaDiariaMax: VERSOES[v].jornadaDiariaMax, intervaloFora: fora(s), intervaloMin: imin(s), domingoMulher: domMulher(s) }
     };
   }
 
@@ -411,7 +517,7 @@
         DIAS.forEach(function (d) {
           var F = falta[d];
           if (!F || usados[d] || p.folgaFixa === d || (p.naoPode || []).indexOf(d) >= 0) return;
-          if (d === "dom" && p.sexo === "F" && sem === "B") return;
+          if (d === "dom" && p.sexo === "F" && sem === "B" && domMulher(s)) return;
           for (var i = 0; i < F.bl.length; i++) {
             if (!F.bl[i].f) continue;
             var ganho = 0;
@@ -807,7 +913,7 @@
         });
         if (h > lim + 1e-9) n += 10;
       });
-      if (s.funcionamento.dom && SEMANAS.every(function (w) { return turno(w, id, "dom"); })) n += p.sexo === "F" ? 100 : 10;
+      if (s.funcionamento.dom && SEMANAS.every(function (w) { return turno(w, id, "dom"); })) n += p.sexo === "F" && domMulher(s) ? 100 : 10;
       (p.naoFolgaCom || []).forEach(function (q) {
         if (ids.indexOf(q) < 0) return;
         SEMANAS.forEach(function (w) {
@@ -983,7 +1089,7 @@
   function simularContratacao(s, v, sem, n, h) {
     var k = JSON.stringify([s.funcionamento, s.equipe, v, sem, n, h || 0, s.intervalo, imin(s), s.funcoes, s.picos]);
     if (simCache[k]) return simCache[k];
-    var s2 = { negocio: s.negocio, funcionamento: s.funcionamento, custos: s.custos, intervalo: s.intervalo, intervaloMin: imin(s), funcoes: s.funcoes, picos: s.picos, equipe: s.equipe.slice(), escalas: {} };
+    var s2 = { negocio: s.negocio, funcionamento: s.funcionamento, custos: s.custos, intervalo: s.intervalo, intervaloMin: imin(s), regras: s.regras, funcoes: s.funcoes, picos: s.picos, equipe: s.equipe.slice(), escalas: {} };
     for (var i = 0; i < n; i++) s2.equipe.push({ id: "sim" + i, nome: "", funcao: "", naoPode: [] });
     if (h > 0) s2.equipe.push({ id: "simP", nome: "", funcao: "", horas: h, naoPode: [] });
     s2.escalas[v] = {};
@@ -1368,7 +1474,9 @@
   }
 
   function baseLegal() {
-    return '<p><b>Base legal.</b> Cada alerta da escala cita a regra de onde vem:</p><ul class="leis">' +
+    var c = state && state.convencao, ap = c ? c.regras.filter(function (r) { return c.aplicadas.indexOf(r.tipo) >= 0; }) : [];
+    var cct = ap.length ? "<p><b>Convenção coletiva.</b> " + esc("Convenção " + c.nome + " aplicada: " + ap.map(textoRegraCct).join("; ") + ". No resto, vale a CLT.") + "</p>" : "";
+    return cct + '<p><b>Base legal.</b> Cada alerta da escala cita a regra de onde vem:</p><ul class="leis">' +
       ["jornada", "he", "interjornada", "dsr", "intervalo", "domingo", "mulher", "revezamento"].map(function (k) {
         var L = LEIS[k];
         return '<li><a class="lei" href="' + FONTE[L.fonte] + '" target="_blank" rel="noopener">' + esc(L.ref) + "</a>: " + esc(L.regra) + "</li>";
@@ -1440,6 +1548,8 @@
       if (ba.falhou) li.push("<li>" + esc("As restrições do briefing não foram aplicadas automaticamente (dias que não pode, folgas, quem não folga junto). Confira cada pessoa em Equipe, no fim da página.") + "</li>");
       if (ba.aplicado && ba.aplicado.length) li.push("<li>" + esc("Do seu briefing aplicamos: " + ba.aplicado.join("; ") + ". Confira em Equipe.") + "</li>");
       if (ba.naoAplicado && ba.naoAplicado.length) li.push("<li>" + esc("Não consegui aplicar do briefing: " + ba.naoAplicado.join("; ") + ".") + "</li>");
+      if (ba.convencao) li.push("<li>" + esc(ba.convencao.length ? "Da convenção aplicamos: " + ba.convencao.join("; ") + ". Confira em Negócio e equipe." : "A convenção coletiva não muda nada que o painel aplica sozinho: vale a CLT. Veja as outras regras em Negócio e equipe.") + "</li>");
+      if (ba.convencaoFalhou) li.push("<li>" + esc("Não consegui ler a convenção coletiva do briefing. Anexe de novo em Negócio e equipe.") + "</li>");
     }
     $("#alertas").innerHTML = citar(li.join(""));
   }
@@ -1483,6 +1593,7 @@
     });
     $("#tblEquipe").innerHTML = e + "</tbody>";
     renderFuncoesPicos();
+    renderCct();
   }
 
   function funcaoEmUsoEm(s, f) {
@@ -1781,6 +1892,39 @@
     }
     $("#btnRegen").addEventListener("click", function () { montarDeNovo(this, "Montar a escala de novo com estes dados"); if (!this.dataset.conf) window.scrollTo({ top: 0, behavior: "smooth" }); });
     $("#btnRegen2").addEventListener("click", function () { montarDeNovo(this, "Montar a escala de novo"); });
+    // Convenção coletiva: lê (IA), mostra as regras e aplica as marcadas, com Desfazer.
+    $("#cctConteudo").addEventListener("click", function (e) {
+      var b = e.target.closest("[data-cct]"); if (!b) return;
+      var acao = b.dataset.cct, err = function (m) { $("#cctErr").textContent = m; $("#cctErr").hidden = !m; }, snap;
+      if (acao === "ler") {
+        var f = $("#cctArq").files[0], tx = $("#cctTexto").value.trim();
+        if (!f && !tx) return err("Escolha o PDF da convenção ou cole o texto.");
+        if (erroArquivoCct(f)) return err(erroArquivoCct(f));
+        err(""); b.disabled = true; $("#cctStatus").textContent = "Lendo a convenção… pode levar 1 minuto.";
+        lerConvencaoIA(f || null, f ? "" : tx).then(function (c) { cctLida = c; renderCct(); })
+          .catch(function (x) { b.disabled = false; $("#cctStatus").textContent = ""; err(x.message); });
+      } else if (acao === "descartar") { cctLida = null; renderCct(); }
+      else if (acao === "aplicar") {
+        var tipos = Array.prototype.map.call(document.querySelectorAll("#cctConteudo [data-cct-tipo]:checked"), function (i) { return i.dataset.cctTipo; });
+        snap = JSON.stringify(state);
+        var feitas = aplicarConvencao(state, cctLida || state.convencao, tipos);
+        cctLida = null;
+        salvar(); renderCfg(); render();
+        desfazerSnap = snap;
+        dica("<b>Convenção aplicada.</b> " + esc(feitas.length ? feitas.join("; ") + "." : "Nenhuma regra marcada: vale a CLT.") + " Escalas de 42 h e 40 h montadas de novo.",
+          '<button type="button" class="b ghost sm" data-dica="desfazer">Desfazer</button>');
+      } else if (acao === "remover") {
+        snap = JSON.stringify(state);
+        state.regras = { domingoMulher: true };
+        delete state.convencao;
+        if (state.briefingAplicado) { delete state.briefingAplicado.convencao; delete state.briefingAplicado.convencaoFalhou; }
+        gerarTudo(state); state.pendente = false;
+        salvar(); renderCfg(); render();
+        desfazerSnap = snap;
+        dica("<b>Convenção removida.</b> Volta a valer a CLT, com a folga da mulher no domingo a cada 2 semanas. Intervalo, hora extra e salário ficam como estão.",
+          '<button type="button" class="b ghost sm" data-dica="desfazer">Desfazer</button>');
+      }
+    });
     // Intervalo de 1 h ou 2 h: remonta as escalas na hora, com Desfazer.
     $("#fIntervalo").addEventListener("change", function () {
       var novo = Number(this.value) === 120 ? 120 : 60;
@@ -2013,7 +2157,7 @@
 
   // Mulheres com turno no domingo nas semanas A e B (a folga precisa cair no domingo a cada 2 semanas).
   function mulheresSemDomingo(s, v) {
-    if (!s.funcionamento.dom) return [];
+    if (!s.funcionamento.dom || !domMulher(s)) return [];
     v = v || s.versao;
     return s.equipe.filter(function (p) {
       return p.sexo === "F" && SEMANAS.every(function (w) { return celula(s, v, w, p.id, "dom").tipo === "turno"; });
@@ -3109,6 +3253,7 @@
           ["F", "M"].map(function (s) { return '<label><input type="radio" name="sexo_' + i + '" value="' + s + '"' + (v === s ? " checked" : "") + "> " + (s === "F" ? "Mulher" : "Homem") + "</label>"; }).join("") + "</div>";
       }).join("");
     };
+    if (!PAINEL.ia) form.convencao.closest("label").hidden = true;
     form.equipe.addEventListener("input", desenharSexos);
     desenharSexos();
 
@@ -3129,6 +3274,7 @@
       if (n === 1 && !form.negocio.value.trim()) { erro("Escreva o nome do negócio.", form.negocio); return false; }
       if (n === 2 && !form.querySelector("#obDias input[type=checkbox]:checked")) { erro("Marque pelo menos um dia aberto."); return false; }
       if (n === 3 && !form.equipe.value.trim()) { erro("Escreva a equipe, uma pessoa por linha.", form.equipe); return false; }
+      if (n === 4 && erroArquivoCct(form.convencao.files[0])) { erro(erroArquivoCct(form.convencao.files[0]), form.convencao); return false; }
       if (n === 3) {
         var falta = lerSexos().map(function (x, i) { return x ? -1 : i; }).filter(function (i) { return i >= 0; });
         Array.prototype.forEach.call(form.querySelectorAll("#obSexosLista .ob-sexo"), function (row, i) { row.classList.toggle("ob-bad", falta.indexOf(i) >= 0); });
@@ -3167,7 +3313,18 @@
         ? fetch(PAINEL.ia + "/briefing", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ estado: { negocio: s.negocio, funcionamento: s.funcionamento, equipe: s.equipe, custos: s.custos }, briefing: briefing }) })
           .then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; })
         : Promise.resolve(null))
-        .then(function (ia) { aplicarBriefingIA(s, ia); salvarBriefing(); });
+        .then(function (ia) { aplicarBriefingIA(s, ia); return lerConvencaoDoBriefing(); })
+        .then(salvarBriefing);
+      // Convenção anexada (opcional): a IA lê e as regras entram na escala; se falhar, o briefing segue e o aviso pede para anexar de novo.
+      function lerConvencaoDoBriefing() {
+        var arq = form.convencao.files[0];
+        if (!arq || !PAINEL.ia) return;
+        $("#obOk").textContent = "Lendo a convenção…";
+        return lerConvencaoIA(arq).then(function (c) {
+          var feitas = aplicarConvencao(s, c, TIPOS_CCT);
+          s.briefingAplicado.convencao = feitas;
+        }).catch(function () { s.briefingAplicado.convencaoFalhou = true; });
+      }
       function salvarBriefing() {
       fetch(PAINEL.api, { method: "PUT", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ estado: s, briefing: briefing }) })
         .then(function (r) {

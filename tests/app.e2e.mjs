@@ -920,6 +920,89 @@ try {
     ok(!vir28.length, "sem erro de virada depois de preencher reservas: " + vir28.slice(0, 2).join(" | "));
   }
 
+  console.log("29. convenção coletiva anexada");
+  {
+    const CCT = { nome: "CCT Comércio Teste 2025/2026", registro: "MG001068/2025", vigencia: "01/05/2025 a 30/04/2026", categoria: "Comércio",
+      regras: [{ tipo: "intervaloMin", valor: 120, texto: "", clausula: "cláusula 12ª" }, { tipo: "domingoMulher", valor: false, texto: "", clausula: "cláusula 20ª" },
+        { tipo: "adicionalHE", valor: 60, texto: "", clausula: "cláusula 9ª" }, { tipo: "pisoSalarial", valor: 1850, texto: "", clausula: "cláusula 3ª" }],
+      outras: [{ texto: "Feriado pago em dobro", clausula: "cláusula 22ª" }] };
+    const PDF = Buffer.from("%PDF-1.4\n% convenção de teste\n%%EOF\n");
+    const painel = () => { window.J40H_PAINEL = { api: "/painel/api/escala", ia: "/painel/api/ia", recarga: "", sair: "", login: "/painel/login", usuario: { nome: "Rui", email: "rui@exemplo.com" } }; try { localStorage.setItem("j40h:vista", "pessoa"); sessionStorage.setItem("j40h:revisao-pulada", "1"); } catch (e) {} };
+    const comMulheres = { ...estado, intervalo: "fora", equipe: estado.equipe.map((p, i) => ({ ...p, sexo: i < 2 ? "F" : "M" })) };
+    const pv = await (await browser.newContext({ viewport: { width: 1360, height: 900 } })).newPage();
+    const ev = []; pv.on("pageerror", e => ev.push(e.message));
+    await pv.addInitScript(painel);
+    const puts = [], lidas = [];
+    await pv.route("**/painel/api/escala", r => {
+      if (r.request().method() === "PUT") { puts.push(JSON.parse(r.request().postData())); return r.fulfill({ status: 200, contentType: "application/json", body: '{"ok":true}' }); }
+      return r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ estado: comMulheres }) });
+    });
+    await pv.route("**/painel/api/ia/convencao", r => { lidas.push(r.request().postDataBuffer() || Buffer.alloc(0)); return r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ convencao: CCT }) }); });
+    await pv.goto(BASE + "/app/");
+    await pv.waitForSelector("#grid button.cell");
+    await pv.evaluate(() => { document.querySelector("#cfg").open = true; });
+    ok(await pv.isVisible("#cct"), "convenção: card em Negócio e equipe");
+    const antes = await pv.evaluate(() => { const s = window.__j40h.state; return { reg: s.regras, mu: window.__j40h.mulheresSemDomingo(s) }; });
+    ok(antes.reg && antes.reg.domingoMulher === true, "convenção: sem convenção, art. 386 ligado: " + JSON.stringify(antes.reg));
+    await pv.click("[data-cct=ler]");
+    ok(/Escolha o PDF/.test(await pv.textContent("#cctErr")), "convenção: pede o PDF ou o texto");
+    await pv.setInputFiles("#cctArq", { name: "cct.pdf", mimeType: "application/pdf", buffer: PDF });
+    await pv.click("[data-cct=ler]");
+    await pv.waitForSelector(".cct-lida");
+    const card = await pv.textContent("#cct");
+    ok(lidas.length === 1 && lidas[0].includes("%PDF-1.4"), "convenção: manda o PDF para a rota");
+    ok(/CCT Comércio Teste/.test(card) && /MG001068\/2025/.test(card) && /Intervalo de 2 h para refeição \(cláusula 12ª\)/.test(card) && /adicional de 60%/.test(card) && /já é maior/.test(card), "convenção: card mostra nome, registro e regras: " + card.slice(0, 300));
+    ok(/Outras regras da convenção — confira com seu contador/.test(card) && /Feriado pago em dobro/.test(card), "convenção: outras regras listadas");
+    ok(await pv.locator("[data-cct-tipo]:checked").count() === 4, "convenção: regras marcadas por padrão");
+    const nPuts = puts.length, escAntes = await pv.evaluate(() => JSON.stringify(window.__j40h.state.escalas));
+    await pv.click("[data-cct=aplicar]");
+    const st = await pv.evaluate(() => window.__j40h.state);
+    ok(st.intervaloMin === 120 && st.regras.domingoMulher === false && st.custos.he === 60 && st.custos.salario === 1960, "convenção: aplica intervalo, domingo da mulher e hora extra; piso menor não muda o salário: " + JSON.stringify([st.intervaloMin, st.regras, st.custos]));
+    ok(st.convencao && st.convencao.nome === CCT.nome && JSON.stringify(st.convencao.aplicadas) === '["intervaloMin","domingoMulher","adicionalHE"]' && !("pdf" in st.convencao), "convenção: estado guarda a convenção e o que foi aplicado: " + JSON.stringify(st.convencao && st.convencao.aplicadas));
+    ok(await pv.evaluate(() => JSON.stringify(window.__j40h.state.escalas)) !== escAntes, "convenção: escala montada de novo");
+    const igual = await pv.evaluate(() => {
+      const J = window.__j40h, s = JSON.parse(JSON.stringify(J.state));
+      s.equipe.forEach(p => { p.sexo = ""; }); s.regras = { domingoMulher: true }; s.escalas = null;
+      return JSON.stringify(J.normalizar(s).escalas) === JSON.stringify(J.state.escalas);
+    });
+    ok(igual, "convenção sem art. 386: escala igual à de quem não marcou o sexo");
+    ok(await pv.evaluate(() => window.__j40h.mulheresSemDomingo(window.__j40h.state).length === 0), "convenção sem art. 386: sem alerta de mulher sem domingo");
+    ok(/Convenção CCT Comércio Teste 2025\/2026 aplicada: Intervalo de 2 h/.test(await pv.evaluate(() => document.querySelector("#explicaTxt").textContent)), "convenção: 'Como esta escala foi montada' cita a convenção");
+    await pv.waitForTimeout(800);
+    ok(puts.length > nPuts && puts[puts.length - 1].estado.convencao && puts[puts.length - 1].estado.regras.domingoMulher === false, "convenção: salva na conta");
+    await pv.click("[data-cct=remover]");
+    const st2 = await pv.evaluate(() => window.__j40h.state);
+    ok(st2.regras.domingoMulher === true && !st2.convencao && st2.intervaloMin === 120, "convenção: remover volta o art. 386 e mantém o resto");
+    ok(!ev.length, "sem erro de JavaScript (29)" + (ev.length ? ": " + ev.join(" | ") : ""));
+    await pv.close();
+
+    // Briefing com a convenção anexada: aplica sozinho e avisa; se a leitura falhar, monta a escala do mesmo jeito.
+    for (const falha of [false, true]) {
+      const pb = await (await browser.newContext()).newPage();
+      await pb.addInitScript(painel);
+      await pb.route("**/painel/api/escala", r => r.fulfill({ status: 200, contentType: "application/json", body: r.request().method() === "PUT" ? '{"ok":true}' : '{"estado":null}' }));
+      await pb.route("**/painel/api/ia/briefing", r => { const c = JSON.parse(r.request().postData());
+        return r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ equipe: c.estado.equipe, aplicado: ["nada"], naoAplicado: [] }) }); });
+      await pb.route("**/painel/api/ia/convencao", r => falha ? r.fulfill({ status: 503, contentType: "application/json", body: '{"erro":"fora"}' })
+        : r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ convencao: CCT }) }));
+      await pb.goto(BASE + "/app/");
+      await pb.waitForSelector("#dlgOb[open]");
+      await pb.fill("#obForm [name=negocio]", "Loja Rui");
+      await pb.click("#obOk"); await pb.click("#obOk");
+      await pb.fill("#obForm [name=equipe]", "Ana · caixa\nBia · caixa");
+      await pb.check("#obSexos [name=sexo_0][value=F]");
+      await pb.check("#obSexos [name=sexo_1][value=M]");
+      await pb.click("#obOk");
+      await pb.setInputFiles("#obForm [name=convencao]", { name: "cct.pdf", mimeType: "application/pdf", buffer: PDF });
+      await pb.click("#obOk");
+      await pb.waitForSelector("#grid button.cell");
+      const al = await pb.textContent("#alertas"), sb = await pb.evaluate(() => window.__j40h.state);
+      if (!falha) ok(/Da convenção aplicamos: Intervalo de 2 h para refeição \(cláusula 12ª\)/.test(al) && sb.intervaloMin === 120 && sb.regras.domingoMulher === false && sb.convencao, "briefing: convenção anexada é aplicada e avisada: " + al.slice(0, 200));
+      else ok(/Não consegui ler a convenção coletiva/.test(al) && !sb.convencao && sb.regras.domingoMulher === true, "briefing: convenção que falha não trava o briefing e avisa");
+      await pb.close();
+    }
+  }
+
   ok(!erros.length, "sem erro de JavaScript" + (erros.length ? ": " + erros.join(" | ") : ""));
 } finally {
   await browser.close();

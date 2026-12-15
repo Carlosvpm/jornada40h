@@ -192,6 +192,12 @@
           <div class="grid-scroll"><table class="tbl" id="tblHorario"></table></div>
           <label class="cfg-int">Intervalo para refeição<select id="fIntervalo"><option value="60">1 h</option><option value="120">2 h</option></select><small>Turno de mais de 6 h tem de 1 a 2 h de intervalo, que não conta como hora trabalhada (CLT, art. 71).</small></label>
 
+          <div class="cct" id="cct" hidden>
+            <h3>Convenção coletiva</h3>
+            <p class="muted sm">Anexe a convenção do seu sindicato. A IA lê e mostra as regras que mudam a escala; você escolhe o que aplicar. Sem convenção, vale a CLT.</p>
+            <div id="cctConteudo"></div>
+          </div>
+
           <h3>Funções</h3>
           <p class="muted sm">As funções da sua equipe. Renomear muda o nome em quem tem a função.</p>
           <div class="grid-scroll"><table class="tbl tbl-fn" id="tblFuncoes"></table></div>
@@ -408,6 +414,8 @@
         </select></label>
       <label>Observações (feriados, revezamento de almoço, pessoas que não podem trabalhar juntas etc.)
         <textarea name="observacoes" rows="4"></textarea></label>
+      <label>Convenção coletiva (opcional)
+        <input type="file" name="convencao" accept="application/pdf,.pdf"><small class="muted sm">PDF da convenção do seu sindicato, até 10 MB. A IA lê e aplica as regras que mudam a escala.</small></label>
       <p class="muted sm">Seus dados ficam só na sua conta e servem para montar e ajustar a sua escala. <a href="/privacidade.html" target="_blank" rel="noopener">Privacidade</a></p>
     </fieldset>
 

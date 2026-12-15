@@ -41,7 +41,7 @@ export function aplicarPendentes(d: Database.Database, usuarioId: number, email:
 
 export const RECARGA_URL = process.env.RECARGA_URL || "";
 
-export type Etapa = "proposta" | "melhorar" | "conferencia";
+export type Etapa = "proposta" | "melhorar" | "conferencia" | "convencao";
 
 // Perguntas sobre a escala (a IA responde sem propor mudança) são grátis até PERGUNTAS_DIA por dia (dia de Brasília).
 // A rodada nasce como "proposta" (só se sabe que é pergunta depois da resposta) e vira "pergunta" (grátis, crédito
