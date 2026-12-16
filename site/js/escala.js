@@ -358,9 +358,13 @@ function distribuirFolgas(funcionarios, dias, regras, semana, avisos) {
 
   // Grupos do rodízio: semana A = primeira metade da equipe, B = segunda. Com mulheres e domingo aberto,
   // elas se alternam entre A e B (para todas folgarem no domingo a cada 2 semanas) e vêm primeiro no grupo.
+  // Convenção com folga no domingo a cada 2 semanas para todos (regras.domingoTodos === 2): vale para todo mundo.
+  var todos = regras.domingoTodos === 2;
+  var quinzenal = function (p) { return todos || (p.sexo === "F" && regras.domingoMulher); };
+  var refDom = todos ? "convenção coletiva" : "CLT, art. 386";
   var metade = Math.ceil(funcionarios.length / 2);
   var grupo = semana === "B" ? funcionarios.slice(metade) : funcionarios.slice(0, metade);
-  var mulheres = dias.dom.aberto && regras.domingoMulher ? funcionarios.filter(function (p) { return p.sexo === "F"; }) : [];
+  var mulheres = dias.dom.aberto ? funcionarios.filter(quinzenal) : [];
   if (mulheres.length) {
     // Cada mulher vai para o grupo com menos mulheres (empate: A), salvo se lá já está alguém com quem
     // ela não pode folgar junto e o outro grupo não tem: aí vai para o outro.
@@ -371,23 +375,23 @@ function distribuirFolgas(funcionarios, dias, regras, semana, avisos) {
       (temPar(prim, p) && !temPar(seg, p) ? seg : prim).push(p);
     });
     funcionarios.forEach(function (p) {
-      if (p.sexo === "F") return;
+      if (quinzenal(p)) return;
       if (gA.length < metade) gA.push(p); else gB.push(p);
     });
     grupo = semana === "B" ? gB : gA;
   }
 
-  // Mulher: folga no domingo na semana do grupo dela (CLT, art. 386), antes de qualquer outra folga e
-  // mesmo que aperte a cobertura do domingo (a lei vem antes).
+  // Mulher (ou todos, pela convenção): folga no domingo na semana do grupo dela (CLT, art. 386), antes de
+  // qualquer outra folga e mesmo que aperte a cobertura do domingo (a lei vem antes).
   grupo.forEach(function (p) {
-    if (p.sexo !== "F" || !regras.domingoMulher || folgas[p.nome].dom) return;
-    if (juntoCom(p, "dom")) avisarPar(p, "dom", "a folga da mulher no domingo (CLT, art. 386) vem antes da regra de não folgar junto.");
+    if (!dias.dom.aberto || !quinzenal(p) || folgas[p.nome].dom) return;
+    if (juntoCom(p, "dom")) avisarPar(p, "dom", (todos ? "a folga no domingo a cada 2 semanas (" : "a folga da mulher no domingo (") + refDom + ") vem antes da regra de não folgar junto.");
     folgas[p.nome].dom = true;
     disponiveis.dom--;
     if (restantes[p.nome] > 0) restantes[p.nome]--;
     else {
       var trabalha = abertos.filter(function (d) { return !folgas[p.nome][d]; }).length;
-      avisos.push(p.nome + " trabalha " + trabalha + " dias nesta semana para folgar no domingo (CLT, art. 386).");
+      avisos.push(p.nome + " trabalha " + trabalha + " dias nesta semana para folgar no domingo (" + refDom + ").");
     }
   });
 
@@ -578,6 +582,7 @@ function rotuloGrupo(grupo) {
  * Gera a escala semanal. Veja o README para o formato de entrada e saída.
  * Campos opcionais: regras.intervaloMin (60 ou 120: intervalo de quem trabalha mais de 6 h, com intervaloFora);
  * regras.domingoMulher (false: convenção coletiva que tira a folga da mulher no domingo a cada 2 semanas, CLT art. 386);
+ * regras.domingoTodos (2: convenção coletiva com folga no domingo a cada 2 semanas para todos, como a da mulher);
  * por funcionário, horasDia (jornada própria: turno com essas horas de trabalho, se menor que jornadaDiariaMax)
  * e horasSemana (limite semanal dela, até jornadaSemanal).
  */

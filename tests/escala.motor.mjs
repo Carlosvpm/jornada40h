@@ -128,6 +128,18 @@ const mulheres = (lista, idx, extra = {}) => lista.map((n, i) => Object.assign({
   const r = ["A", "B"].map(w => monta(cinco, mulheres(["Ana", "Bia", "Caio"], [0]), w, semRegra));
   ok(!r.some(s => s.avisos.some(a => /para folgar no domingo/.test(a))), "convenção sem art. 386: sem folga forçada no domingo");
 }
+{
+  // Convenção com folga no domingo a cada 2 semanas para todos (regras.domingoTodos 2): homens e mulheres alternam A e B.
+  const todos = { ...V42, domingoTodos: 2 };
+  const eq = mulheres(NOVE, [0]);
+  const A = monta(MERCADO, eq, "A", todos), B = monta(MERCADO, eq, "B", todos);
+  const sem = NOVE.filter(n => !folgasDe(A, n).includes("dom") && !folgasDe(B, n).includes("dom"));
+  ok(!sem.length, "domingo para todos: cada um folga no domingo em A ou B" + (sem.length ? ": " + sem.join(", ") : ""));
+  const nA = NOVE.filter(n => folgasDe(A, n).includes("dom")).length, nB = NOVE.filter(n => folgasDe(B, n).includes("dom")).length;
+  ok(Math.abs(nA - nB) <= 1, "domingo para todos: metade em A, metade em B (" + nA + " × " + nB + ")");
+  // Ausente: igual a hoje.
+  ok(["A", "B"].every(w => JSON.stringify(monta(MERCADO, eq, w, { ...V42, domingoTodos: null }).grade) === JSON.stringify(monta(MERCADO, eq, w).grade)), "domingo para todos ausente: escala de hoje");
+}
 
 console.log("4. revisão final");
 {

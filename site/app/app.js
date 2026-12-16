@@ -66,7 +66,18 @@
   function imin(s) { return s && Number(s.intervaloMin) === 120 ? 120 : 60; }
   // Folga da mulher no domingo a cada 2 semanas (CLT, art. 386): vale sempre, salvo convenção coletiva aplicada que diga o contrário.
   function domMulher(s) { return !(s && s.regras && s.regras.domingoMulher === false); }
-  function regrasMotor(s, v) { return { jornadaDiariaMax: VERSOES[v].jornadaDiariaMax, intervaloFora: fora(s), intervaloMin: imin(s) }; }
+  // Convenção com folga no domingo a cada 2 semanas para todos (regras.domingoTodos === 2): como a da mulher, para todo mundo.
+  function domTodos(s) { return !!(s && s.regras && s.regras.domingoTodos === 2); }
+  // Quem precisa folgar no domingo a cada 2 semanas: a mulher (CLT, art. 386) ou todos, pela convenção.
+  function domQuinzenal(s, p) { return domTodos(s) || (p.sexo === "F" && domMulher(s)); }
+  // Limites da versão (42 h ou 40 h) com a convenção aplicada: ela só baixa a jornada, nunca sobe.
+  function versaoEf(s, v) {
+    var V = VERSOES[v], r = (s && s.regras) || {};
+    var js = Number(r.jornadaSemanal) > 0 ? Math.min(V.jornadaSemanal, Number(r.jornadaSemanal)) : V.jornadaSemanal;
+    var jd = Number(r.jornadaDiaria) > 0 ? Math.min(V.jornadaDiariaMax, Number(r.jornadaDiaria)) : V.jornadaDiariaMax;
+    return { jornadaSemanal: js, jornadaDiariaMax: jd, rotulo: V.rotulo, quando: V.quando, jornada: horas(js), cct: js < V.jornadaSemanal || jd < V.jornadaDiariaMax };
+  }
+  function regrasMotor(s, v) { return { jornadaDiariaMax: versaoEf(s, v).jornadaDiariaMax, intervaloFora: fora(s), intervaloMin: imin(s) }; }
   function pausaMin(c, s) { return fora(s) ? intervaloDe(Math.round(dur(c) * 60), imin(s)) : 0; }
   function trab(c, s) { return dur(c) - pausaMin(c, s) / 60; }
   // Início do almoço (1 h ou 2 h), em minutos no eixo do turno [ini, fim): o marcado na grade ou o meio do turno.
@@ -197,7 +208,7 @@
     s.pendente = !!s.pendente;
     if (s.intervalo !== "fora" && s.intervalo !== "dentro") s.intervalo = undefined;
     s.intervaloMin = imin(s);
-    s.regras = { domingoMulher: domMulher(s) };
+    s.regras = normRegras(s.regras);
     s.convencao = normConvencao(s.convencao);
     if (!s.convencao) delete s.convencao;
     if (!s.escalas || !s.escalas["42"] || !s.escalas["40"]) { s.intervalo = s.intervalo || "fora"; gerarTudo(s); }
@@ -223,17 +234,39 @@
   /* ------------------------------------------------------------------ */
 
   // A CLT vale sempre; a convenção só muda o que diz de forma expressa. Só estes tipos o painel sabe aplicar.
-  var TIPOS_CCT = ["intervaloMin", "domingoMulher", "adicionalHE", "pisoSalarial"];
+  var TIPOS_CCT = ["jornadaSemanal", "jornadaDiaria", "intervaloMin", "domingoMulher", "domingoTodos", "adicionalHE", "pisoSalarial"];
+  // Faixas aceitas (iguais às do servidor): fora delas a regra é ignorada.
+  var FAIXA_CCT = { jornadaSemanal: [20, 44], jornadaDiaria: [4, 10] };
+  // Jornada da convenção só vale se for menor que a da lei (a maior das versões); nunca sobe.
+  var MAX_SEMANAL = Math.max(VERSOES["42"].jornadaSemanal, VERSOES["40"].jornadaSemanal);
+  var MAX_DIARIA = Math.max(VERSOES["42"].jornadaDiariaMax, VERSOES["40"].jornadaDiariaMax);
+  function cctMuda(r) {
+    return r.tipo === "jornadaSemanal" ? r.valor < MAX_SEMANAL - 1e-9 : r.tipo === "jornadaDiaria" ? r.valor < MAX_DIARIA - 1e-9 : true;
+  }
+  // Regras de escala do estado: domingoMulher sempre; jornadaSemanal, jornadaDiaria e domingoTodos só quando a convenção aplicada traz.
+  function normRegras(r) {
+    r = r && typeof r === "object" ? r : {};
+    var o = { domingoMulher: r.domingoMulher !== false };
+    ["jornadaSemanal", "jornadaDiaria"].forEach(function (k) {
+      var n = Number(r[k]), f = FAIXA_CCT[k];
+      if (n >= f[0] && n <= f[1]) o[k] = Math.round(n * 10) / 10;
+    });
+    if (Number(r.domingoTodos) === 2) o.domingoTodos = 2;
+    return o;
+  }
   function normConvencao(c) {
     if (!c || typeof c !== "object") return null;
     var t = function (v, n) { return typeof v === "string" ? v.slice(0, n) : ""; };
     var vistos = {};
     var regras = (Array.isArray(c.regras) ? c.regras : []).filter(function (r) {
       if (!r || TIPOS_CCT.indexOf(r.tipo) < 0 || vistos[r.tipo]) return false;
+      var n = Number(r.valor), f = FAIXA_CCT[r.tipo];
+      if (r.tipo === "domingoTodos" ? n !== 2 : f ? !(n >= f[0] && n <= f[1]) : r.tipo !== "domingoMulher" && !(n > 0)) return false;
       vistos[r.tipo] = 1;
-      return r.tipo === "domingoMulher" || Number(r.valor) > 0;
+      return true;
     }).map(function (r) {
-      return { tipo: r.tipo, valor: r.tipo === "domingoMulher" ? false : r.tipo === "intervaloMin" ? (Number(r.valor) === 120 ? 120 : 60) : Number(r.valor), texto: t(r.texto, 200), clausula: t(r.clausula, 60) };
+      var n = Number(r.valor);
+      return { tipo: r.tipo, valor: r.tipo === "domingoMulher" ? false : r.tipo === "intervaloMin" ? (n === 120 ? 120 : 60) : FAIXA_CCT[r.tipo] ? Math.round(n * 10) / 10 : n, texto: t(r.texto, 200), clausula: t(r.clausula, 60) };
     });
     var outras = (Array.isArray(c.outras) ? c.outras : []).filter(function (x) { return x && x.texto; }).slice(0, 12).map(function (x) { return { texto: t(x.texto, 300), clausula: t(x.clausula, 60) }; });
     var aplicadas = (Array.isArray(c.aplicadas) ? c.aplicadas : []).filter(function (k, i, a) { return TIPOS_CCT.indexOf(k) >= 0 && a.indexOf(k) === i; });
@@ -242,7 +275,10 @@
 
   // "Intervalo de 2 h para refeição (cláusula 12ª)"
   function textoRegraCct(r) {
-    var t = r.tipo === "intervaloMin" ? "Intervalo de " + hm(r.valor / 60) + " para refeição"
+    var t = r.tipo === "jornadaSemanal" ? "Jornada de " + horas(r.valor) + " por semana"
+      : r.tipo === "jornadaDiaria" ? "Jornada de até " + hm(r.valor) + " por dia"
+      : r.tipo === "domingoTodos" ? "Folga no domingo a cada 2 semanas para todos"
+      : r.tipo === "intervaloMin" ? "Intervalo de " + hm(r.valor / 60) + " para refeição"
       : r.tipo === "domingoMulher" ? "Mulheres no rodízio de domingo como os homens, sem a folga no domingo a cada 2 semanas"
       : r.tipo === "adicionalHE" ? "Hora extra com adicional de " + r.valor + "%"
       : "Piso salarial de " + brl2(r.valor);
@@ -258,6 +294,8 @@
       if (tipos.indexOf(r.tipo) < 0) return;
       if (r.tipo === "intervaloMin") s.intervaloMin = r.valor;
       else if (r.tipo === "domingoMulher") s.regras.domingoMulher = false;
+      else if (r.tipo === "jornadaSemanal" || r.tipo === "jornadaDiaria") { if (!cctMuda(r)) return; s.regras[r.tipo] = r.valor; } // só se for menor que a da lei
+      else if (r.tipo === "domingoTodos") s.regras.domingoTodos = 2;
       else if (r.tipo === "adicionalHE") s.custos.he = r.valor;
       else if (r.valor > Number(s.custos.salario)) s.custos.salario = r.valor; // piso: só sobe o salário médio
       else return;
@@ -301,7 +339,8 @@
       h += '<div class="cct-lida"><h4>' + esc(c.nome) + "</h4>" + (info ? '<p class="muted sm">' + esc(info) + "</p>" : "");
       h += c.regras.length ? "<p><b>O que muda na escala</b></p><ul>" + c.regras.map(function (r) {
         var marcada = cctLida ? true : c.aplicadas.indexOf(r.tipo) >= 0;
-        var nota = r.tipo === "pisoSalarial" && r.valor <= Number(state.custos.salario) ? " — seu salário médio já é maior, não muda" : "";
+        var nota = r.tipo === "pisoSalarial" && r.valor <= Number(state.custos.salario) ? " — seu salário médio já é maior, não muda"
+          : !cctMuda(r) ? " — não é menor que a jornada da lei, não muda" : "";
         return '<li><label class="chk"><input type="checkbox" data-cct-tipo="' + r.tipo + '"' + (marcada ? " checked" : "") + "> <span>" + esc(textoRegraCct(r) + nota) + "</span></label></li>";
       }).join("") + "</ul>" : '<p class="muted sm">A convenção não muda nada que o painel aplica sozinho: vale a CLT.</p>';
       if (c.outras.length) h += "<p><b>Outras regras da convenção — confira com seu contador</b></p><ul class=\"cct-outras\">" + c.outras.map(function (x) {
@@ -373,17 +412,17 @@
   // Jornada própria: horasDia menor que a jornada diária da versão. A pessoa fica no motor, com turno desse
   // tamanho, 5 dias por semana; horas (se houver) limita a semana. Só horas, sem horasDia = meio período.
   function horasDiaDe(x) { var n = Number(x); return n > 0 ? Math.min(8.4, Math.round(n * 10) / 10) : null; }
-  function jornadaPropria(p, v) { var h = Number(p.horasDia) || 0; return h > 0 && h < VERSOES[v].jornadaDiariaMax - 1e-9; }
-  function parcial(p, v) { var h = Number(p.horas) || 0; return !jornadaPropria(p, v) && h > 0 && h < VERSOES[v].jornadaSemanal - 1e-9; }
-  function limiteSemana(p, v) {
-    var J = VERSOES[v].jornadaSemanal;
-    if (parcial(p, v)) return Number(p.horas);
-    if (jornadaPropria(p, v)) return Math.min(Number(p.horas) > 0 ? Number(p.horas) : Infinity, Number(p.horasDia) * 5, J);
+  function jornadaPropria(p, v, s) { var h = Number(p.horasDia) || 0; return h > 0 && h < versaoEf(s, v).jornadaDiariaMax - 1e-9; }
+  function parcial(p, v, s) { var h = Number(p.horas) || 0; return !jornadaPropria(p, v, s) && h > 0 && h < versaoEf(s, v).jornadaSemanal - 1e-9; }
+  function limiteSemana(p, v, s) {
+    var J = versaoEf(s, v).jornadaSemanal;
+    if (parcial(p, v, s)) return Number(p.horas);
+    if (jornadaPropria(p, v, s)) return Math.min(Number(p.horas) > 0 ? Number(p.horas) : Infinity, Number(p.horasDia) * 5, J);
     return J;
   }
-  function diaMax(p, v) { return jornadaPropria(p, v) ? Number(p.horasDia) : VERSOES[v].jornadaDiariaMax; }
+  function diaMax(p, v, s) { return jornadaPropria(p, v, s) ? Number(p.horasDia) : versaoEf(s, v).jornadaDiariaMax; }
   // Reparos que trocam turnos entre pessoas só trocam dentro da mesma classe: mesmo tamanho e mesmo limite semanal.
-  function classeTurno(p, v) { return diaMax(p, v) + "|" + limiteSemana(p, v); }
+  function classeTurno(p, v, s) { return diaMax(p, v, s) + "|" + limiteSemana(p, v, s); }
   // Turnos de quem tem jornada própria num dia aberto (mesmo gerador do motor).
   function turnosDaPessoa(s, v, p, d) {
     var dia = montarDias(s.funcionamento, regrasMotor(s, v))[d];
@@ -432,7 +471,7 @@
       if (p.folgaFixa) f.folgaFixa = p.folgaFixa;
       if (p.naoPode && p.naoPode.length) f.naoPode = p.naoPode.slice();
       if (p.sexo) f.sexo = p.sexo;
-      if (v && jornadaPropria(p, v)) { f.horasDia = Number(p.horasDia); f.horasSemana = limiteSemana(p, v); }
+      if (v && jornadaPropria(p, v, s)) { f.horasDia = Number(p.horasDia); f.horasSemana = limiteSemana(p, v, s); }
       // Parceiros fora da lista (meio período) não entram no motor: ficam só no alerta.
       var par = (p.naoFolgaCom || []).filter(function (id) { return nomeDe[id]; }).map(function (id) { return nomeDe[id]; });
       if (par.length) f.naoFolgaCom = par;
@@ -445,12 +484,12 @@
       salarioMedio: s.custos.salario,
       semana: sem,
       picos: picosMotor(s),
-      regras: { jornadaSemanal: VERSOES[v].jornadaSemanal, jornadaDiariaMax: VERSOES[v].jornadaDiariaMax, intervaloFora: fora(s), intervaloMin: imin(s), domingoMulher: domMulher(s) }
+      regras: { jornadaSemanal: versaoEf(s, v).jornadaSemanal, jornadaDiariaMax: versaoEf(s, v).jornadaDiariaMax, intervaloFora: fora(s), intervaloMin: imin(s), domingoMulher: domMulher(s), domingoTodos: domTodos(s) ? 2 : null }
     };
   }
 
   function gerar(s, v, sem) {
-    var integrais = s.equipe.filter(function (p) { return !parcial(p, v); });
+    var integrais = s.equipe.filter(function (p) { return !parcial(p, v, s); });
     var saida = integrais.length ? gerarEscala(entradaMotor(s, v, sem, integrais)) : { grade: [] };
     var g = {};
     integrais.forEach(function (p, i) {
@@ -463,7 +502,7 @@
     });
     // Reparo das 11 h troca turnos entre pessoas do mesmo dia: só entre quem tem o mesmo tamanho de turno.
     var porTam = {};
-    integrais.forEach(function (p) { var k = classeTurno(p, v); (porTam[k] = porTam[k] || []).push(p.id); });
+    integrais.forEach(function (p) { var k = classeTurno(p, v, s); (porTam[k] = porTam[k] || []).push(p.id); });
     Object.keys(porTam).forEach(function (k) { repararDescanso(g, porTam[k]); });
     // Quem ainda ficou sem 11 h (sozinho na classe ou sem troca possível): muda o próprio turno, mesmas horas.
     repararProprios(s, v, g, integrais);
@@ -472,7 +511,7 @@
     cobrirComReserva(s, v, g, integrais);
     preencherReservas(s, v, g, integrais);
     encaixarParciais(s, v, g, sem);
-    marcarAlmocos(s, g, s.equipe.filter(function (p) { return parcial(p, v); }).map(function (p) { return p.id; }));
+    marcarAlmocos(s, g, s.equipe.filter(function (p) { return parcial(p, v, s); }).map(function (p) { return p.id; }));
     return g;
   }
 
@@ -489,9 +528,9 @@
   // folga fixa, dias que a pessoa não pode, 2 folgas e 11 h de descanso entre um dia e outro.
   // Mulher em meio período não pega o domingo na semana B: assim folga no domingo a cada 2 semanas (CLT, art. 386).
   function encaixarParciais(s, v, g, sem) {
-    var R = VERSOES[v], maxDia = Math.round(R.jornadaDiariaMax * 60), fo = fora(s), im = imin(s);
+    var R = versaoEf(s, v), maxDia = Math.round(R.jornadaDiariaMax * 60), fo = fora(s), im = imin(s);
     var liq = function (pres) { return pres - (fo ? intervaloDe(pres, im) : 0); };
-    var parciais = s.equipe.filter(function (p) { return parcial(p, v); });
+    var parciais = s.equipe.filter(function (p) { return parcial(p, v, s); });
     if (!parciais.length) return;
     var falta = {};
     DIAS.forEach(function (d) {
@@ -517,7 +556,7 @@
         DIAS.forEach(function (d) {
           var F = falta[d];
           if (!F || usados[d] || p.folgaFixa === d || (p.naoPode || []).indexOf(d) >= 0) return;
-          if (d === "dom" && p.sexo === "F" && sem === "B" && domMulher(s)) return;
+          if (d === "dom" && sem === "B" && domQuinzenal(s, p)) return;
           for (var i = 0; i < F.bl.length; i++) {
             if (!F.bl[i].f) continue;
             var ganho = 0;
@@ -598,11 +637,11 @@
         var lin = g[p.id]; if (!lin || !lin[d] || lin[d].tipo !== "livre") return;
         if (p.folgaFixa === d || (p.naoPode || []).indexOf(d) >= 0) return;
         var h = 0; DIAS.forEach(function (x) { if (lin[x] && lin[x].tipo === "turno") h += trab(lin[x], s); });
-        var base = jornadaPropria(p, v) ? turnosProprios(dia.abre, dia.fecha, Math.round(Number(p.horasDia) * 60), fora(s), imin(s)) : dia.turnos;
+        var base = jornadaPropria(p, v, s) ? turnosProprios(dia.abre, dia.fecha, Math.round(Number(p.horasDia) * 60), fora(s), imin(s)) : dia.turnos;
         var melhor = null;
         base.forEach(function (t, k) {
           var c = { tipo: "turno", inicio: hhmm(t.inicio % 1440), fim: hhmm(t.fim % 1440), rotulo: t.rotulo };
-          if (h + trab(c, s) > limiteSemana(p, v) + 1e-9) return;
+          if (h + trab(c, s) > limiteSemana(p, v, s) + 1e-9) return;
           if (descanso(lin[DIAS[i - 1]], c) < INTERJORNADA_MIN || descanso(c, lin[DIAS[i + 1]]) < INTERJORNADA_MIN) return;
           var fx = faixaTurno(c, dia.abre), soma = 0, n = 0;
           for (var b = fx[0]; b < fx[1]; b += 30) { soma += gente(d, dia.abre, b); n++; }
@@ -611,7 +650,7 @@
         });
         // Nenhum turno do dia cabe nas 11 h de descanso (fechou ontem, abre amanhã): turno sob medida do mesmo
         // tamanho, que começa 11 h depois do turno de ontem ou termina 11 h antes do de amanhã.
-        if (!melhor && !jornadaPropria(p, v) && base.length) {
+        if (!melhor && !jornadaPropria(p, v, s) && base.length) {
           var maior = Math.max.apply(null, base.map(function (t) { return t.fim - t.inicio; }));
           var ant = lin[DIAS[i - 1]], prox = lin[DIAS[i + 1]], cands = [];
           if (ant && ant.tipo === "turno") { var fa = min(ant.fim); if (fa <= min(ant.inicio)) fa += 1440; var ini = Math.max(dia.abre, fa + INTERJORNADA_MIN - 1440); cands.push([ini, Math.min(dia.fecha, ini + maior)]); }
@@ -619,7 +658,7 @@
           cands.forEach(function (x) {
             if (x[1] - x[0] < maior) return;
             var c = { tipo: "turno", inicio: hhmm(x[0] % 1440), fim: hhmm(x[1] % 1440), rotulo: "Meio" };
-            if (melhor || h + trab(c, s) > limiteSemana(p, v) + 1e-9) return;
+            if (melhor || h + trab(c, s) > limiteSemana(p, v, s) + 1e-9) return;
             if (descanso(lin[DIAS[i - 1]], c) < INTERJORNADA_MIN || descanso(c, lin[DIAS[i + 1]]) < INTERJORNADA_MIN) return;
             melhor = { c: c };
           });
@@ -635,7 +674,7 @@
   // Quem está de reserva no dia e ainda tem turno e horas livres na semana entra no turno que mais cobre.
   function cobrirComReserva(s, v, g, integrais) {
     if (!fora(s)) return;
-    var R = VERSOES[v], dias = montarDias(s.funcionamento, regrasMotor(s, v));
+    var R = versaoEf(s, v), dias = montarDias(s.funcionamento, regrasMotor(s, v));
     var deficit = function (d) {
       var f = s.funcionamento[d], a = min(f.abre), b = min(f.fecha), dn = diaNec(s, d), out = [];
       if (b <= a) b += 1440;
@@ -668,12 +707,12 @@
             // Turnos do motor e um sob medida que começa no primeiro horário descoberto (cobre os almoços
             // sem precisar abrir a loja).
             // Quem tem jornada própria só recebe turnos do tamanho dela.
-            var base = jornadaPropria(p, v) ? turnosProprios(dia.abre, dia.fecha, Math.round(Number(p.horasDia) * 60), fora(s), imin(s)) : dia.turnos;
+            var base = jornadaPropria(p, v, s) ? turnosProprios(dia.abre, dia.fecha, Math.round(Number(p.horasDia) * 60), fora(s), imin(s)) : dia.turnos;
             var maior = Math.max.apply(null, base.map(function (t) { return t.fim - t.inicio; }));
             var cands = base.concat([{ inicio: buraco[0], fim: Math.min(dia.fecha, buraco[0] + maior), rotulo: "Meio" }]);
             cands.forEach(function (t) {
               var c = { tipo: "turno", inicio: hhmm(t.inicio % 1440), fim: hhmm(t.fim % 1440), rotulo: t.rotulo };
-              if (h - (c0 ? trab(c0, s) : 0) + trab(c, s) > limiteSemana(p, v) + 1e-9) return;
+              if (h - (c0 ? trab(c0, s) : 0) + trab(c, s) > limiteSemana(p, v, s) + 1e-9) return;
               if (descanso(lin[DIAS[i - 1]], c) < INTERJORNADA_MIN || descanso(c, lin[DIAS[i + 1]]) < INTERJORNADA_MIN) return;
               var fx = faixaTurno(c, dia.abre), ganho = buraco.filter(function (b) { return fx[0] <= b && b < fx[1]; }).length;
               if (ganho && (!melhor || ganho > melhor.ganho)) melhor = { ganho: ganho, id: p.id, d: d, c: c, x: x };
@@ -830,9 +869,9 @@
   function repararPicos(s, v) {
     if (!(s.picos || []).some(function (pc) { return pc.funcao && pc.dias.length; })) return;
     var E = s.escalas[v];
-    var integ = s.equipe.filter(function (p) { return !parcial(p, v); });
+    var integ = s.equipe.filter(function (p) { return !parcial(p, v, s); });
     var cls = {}, fun = {};
-    integ.forEach(function (p) { cls[p.id] = classeTurno(p, v); fun[p.id] = normFuncao(p.funcao); });
+    integ.forEach(function (p) { cls[p.id] = classeTurno(p, v, s); fun[p.id] = normFuncao(p.funcao); });
     function vizinho(w, d, passo) {
       var i = DIAS.indexOf(d) + passo, k = SEMANAS.indexOf(w);
       if (i < 0) return [SEMANAS[(k + SEMANAS.length - 1) % SEMANAS.length], DIAS[DIAS.length - 1]];
@@ -885,7 +924,7 @@
             var vistos = {};
             return integ.filter(function (q) { var c = g[q.id] && g[q.id][d]; return cls[q.id] === cls[p.id] && c && c.tipo === "turno"; }).some(function (q) {
               var t = g[q.id][d], kk = t.inicio + "-" + t.fim;
-              if (vistos[kk] || horasSem + trab(t, s) > limiteSemana(p, v) + 1e-9) return false;
+              if (vistos[kk] || horasSem + trab(t, s) > limiteSemana(p, v, s) + 1e-9) return false;
               vistos[kk] = 1;
               var antes = clone(g[p.id]);
               g[p.id][d] = { tipo: "turno", inicio: t.inicio, fim: t.fim, rotulo: t.rotulo };
@@ -908,7 +947,7 @@
   // Problemas de uma pessoa no ciclo A, B, A…: dias seguidos além de 6, descanso < 11 h (inclusive na virada),
   // horas acima do limite, nenhum domingo de folga e turno em dia que ela não pode.
   function notaCiclo(s, v, p, ids) {
-    var id = p.id, n = 0, seq = [], lim = limiteSemana(p, v);
+    var id = p.id, n = 0, seq = [], lim = limiteSemana(p, v, s);
     var proib = (p.naoPode || []).concat(p.folgaFixa ? [p.folgaFixa] : []).map(function (d) { return String(d).toLowerCase().slice(0, 3); });
     SEMANAS.forEach(function (w) {
       var h = 0;
@@ -919,7 +958,7 @@
       });
       if (h > lim + 1e-9) n += 10;
     });
-    if (s.funcionamento.dom && SEMANAS.every(function (w) { return celula(s, v, w, id, "dom").tipo === "turno"; })) n += p.sexo === "F" && domMulher(s) ? 100 : 10;
+    if (s.funcionamento.dom && SEMANAS.every(function (w) { return celula(s, v, w, id, "dom").tipo === "turno"; })) n += domQuinzenal(s, p) ? 100 : 10;
     (p.naoFolgaCom || []).forEach(function (q) {
       if (ids.indexOf(q) < 0) return;
       SEMANAS.forEach(function (w) {
@@ -943,7 +982,7 @@
   function repararVirada(s, v) {
     var E = s.escalas[v];
     if (!SEMANAS.every(function (w) { return E[w]; })) return;
-    var ids = s.equipe.filter(function (p) { return !parcial(p, v) && SEMANAS.every(function (w) { return E[w][p.id]; }); }).map(function (p) { return p.id; });
+    var ids = s.equipe.filter(function (p) { return !parcial(p, v, s) && SEMANAS.every(function (w) { return E[w][p.id]; }); }).map(function (p) { return p.id; });
     var pessoa = {};
     s.equipe.forEach(function (p) { pessoa[p.id] = p; });
     var turno = function (w, id, d) { return celula(s, v, w, id, d).tipo === "turno"; };
@@ -965,7 +1004,7 @@
         });
         ids.forEach(function (a, ia) {
           ids.forEach(function (b, ib) {
-            if (ib <= ia || notas[a] + notas[b] === 0 || classeTurno(pessoa[a], v) !== classeTurno(pessoa[b], v)) return;
+            if (ib <= ia || notas[a] + notas[b] === 0 || classeTurno(pessoa[a], v, s) !== classeTurno(pessoa[b], v, s)) return;
             opcoes.forEach(function (ds) {
               if (ds.length === 1) {
                 var ca = E[w][a][ds[0]], cb = E[w][b][ds[0]];
@@ -998,7 +1037,7 @@
 
   // Quem é tempo integral sem restrição que explique menos horas (dia que não pode, folga fixa, dia de reserva).
   function semRestricao(s, v, p) {
-    return integralCheio(p, v) && !(p.naoPode || []).some(function (d) { return s.funcionamento[d]; }) && !(p.folgaFixa && s.funcionamento[p.folgaFixa]) &&
+    return integralCheio(p, v, s) && !(p.naoPode || []).some(function (d) { return s.funcionamento[d]; }) && !(p.folgaFixa && s.funcionamento[p.folgaFixa]) &&
       !SEMANAS.some(function (w) { return DIAS.some(function (d) { return s.funcionamento[d] && celula(s, v, w, p.id, d).tipo === "livre"; }); });
   }
 
@@ -1009,7 +1048,7 @@
   function apararParaIgualar(s, v) {
     var E = s.escalas[v];
     if (!SEMANAS.every(function (w) { return E[w]; })) return;
-    var ids = s.equipe.filter(function (p) { return !parcial(p, v) && SEMANAS.every(function (w) { return E[w][p.id]; }); }).map(function (p) { return p.id; });
+    var ids = s.equipe.filter(function (p) { return !parcial(p, v, s) && SEMANAS.every(function (w) { return E[w][p.id]; }); }).map(function (p) { return p.id; });
     var G = s.equipe.filter(function (p) { return ids.indexOf(p.id) >= 0 && semRestricao(s, v, p); });
     if (G.length < 2) return;
     var total = function (id) { return SEMANAS.reduce(function (t, w) { return t + DIAS.reduce(function (u, d) { var c = celula(s, v, w, id, d); return u + (c.tipo === "turno" ? trab(c, s) : 0); }, 0); }, 0); };
@@ -1077,8 +1116,8 @@
   function equalizarCiclo(s, v) {
     var E = s.escalas[v];
     if (!SEMANAS.every(function (w) { return E[w]; })) return;
-    var ids = s.equipe.filter(function (p) { return !parcial(p, v) && SEMANAS.every(function (w) { return E[w][p.id]; }); }).map(function (p) { return p.id; });
-    var integ = s.equipe.filter(function (p) { return ids.indexOf(p.id) >= 0 && !jornadaPropria(p, v); });
+    var ids = s.equipe.filter(function (p) { return !parcial(p, v, s) && SEMANAS.every(function (w) { return E[w][p.id]; }); }).map(function (p) { return p.id; });
+    var integ = s.equipe.filter(function (p) { return ids.indexOf(p.id) >= 0 && !jornadaPropria(p, v, s); });
     if (integ.length < 2) return;
     var horasDe = function (w, id, ds) { return (ds || DIAS).reduce(function (t, d) { var c = celula(s, v, w, id, d); return t + (c.tipo === "turno" ? trab(c, s) : 0); }, 0); };
     var tot = {}, notas = {};
@@ -1099,7 +1138,7 @@
           var viz = [DIAS[i - 1], DIAS[i + 1]].filter(function (x) { return x && lin[x] && lin[x].tipo === "turno"; });
           dia.turnos.some(function (t) {
             var c = { tipo: "turno", inicio: hhmm(t.inicio % 1440), fim: hhmm(t.fim % 1440), rotulo: t.rotulo };
-            if (h + trab(c, s) > limiteSemana(p, v) + 1e-9) return false;
+            if (h + trab(c, s) > limiteSemana(p, v, s) + 1e-9) return false;
             var ruins = viz.filter(function (x) { return DIAS.indexOf(x) < i ? descanso(lin[x], c) < INTERJORNADA_MIN : descanso(c, lin[x]) < INTERJORNADA_MIN; });
             if (ruins.length !== 1) return false;
             var x = ruins[0], antes = DIAS.indexOf(x) < i;
@@ -1182,7 +1221,7 @@
 
   // Cobertura em blocos de 30 min, horas por pessoa e alertas legais.
   function calcular(s, v, sem) {
-    var R = VERSOES[v];
+    var R = versaoEf(s, v);
     var res = { dias: {}, pessoas: [], falta: 0, sobra: 0, erros: [], avisos: [], trabalhandoNoDia: {}, picos: [] };
     var nomeDe = {}; (s.funcoes || []).forEach(function (f) { nomeDe[normFuncao(f.nome)] = f.nome; });
     DIAS.forEach(function (d) {
@@ -1229,7 +1268,7 @@
         if (c.tipo !== "turno") { folgas++; return; }
         var du = trab(c, s); h += du;
         if (du > R.jornadaDiariaMax + 2 + 1e-9) { erros[d] = 1; res.erros.push(nome + " faz " + horas(du) + " " + prep(d) + ": passa do máximo de " + horas(R.jornadaDiariaMax + 2) + " por dia (jornada + 2 h extras)" + lei("he") + "."); }
-        else if (jornadaPropria(p, v) && du > Number(p.horasDia) + 1e-9) res.avisos.push(nome + " faz " + horas(du) + " " + prep(d) + ": acima da jornada própria de " + horas(Number(p.horasDia)) + " por dia.");
+        else if (jornadaPropria(p, v, s) && du > Number(p.horasDia) + 1e-9) res.avisos.push(nome + " faz " + horas(du) + " " + prep(d) + ": acima da jornada própria de " + horas(Number(p.horasDia)) + " por dia.");
         else if (du > R.jornadaDiariaMax + 1e-9) res.avisos.push(nome + " faz " + horas(du) + " " + prep(d) + ": " + horas(du - R.jornadaDiariaMax) + " de hora extra, paga com adicional" + lei("he") + ".");
         var prox = DIAS[i + 1];
         if (prox) {
@@ -1254,8 +1293,8 @@
         var dAnt = descanso(celula(s, v, ant, p.id, DIAS[DIAS.length - 1]), celula(s, v, sem, p.id, DIAS[0]));
         if (dAnt < INTERJORNADA_MIN) { erros[DIAS[0]] = 1; res.erros.push(nome + " descansa só " + horas(dAnt / 60) + " entre o domingo da semana " + ant + " e a segunda da semana " + sem + " (mínimo de 11 h entre um dia e outro)" + lei("interjornada") + "."); }
       }
-      var lim = limiteSemana(p, v);
-      if (h > lim + 1e-9) res.erros.push(nome + " soma " + horas(h) + " na semana, " + horas(h - lim) + " acima " + (lim < R.jornadaSemanal ? "das " + horas(lim) + (jornadaPropria(p, v) ? " da jornada própria" : " do contrato de meio período") : "da jornada de " + R.rotulo) + " (vira hora extra)" + lei("jornada") + ".");
+      var lim = limiteSemana(p, v, s);
+      if (h > lim + 1e-9) res.erros.push(nome + " soma " + horas(h) + " na semana, " + horas(h - lim) + " acima " + (lim < R.jornadaSemanal ? "das " + horas(lim) + (jornadaPropria(p, v, s) ? " da jornada própria" : " do contrato de meio período") : "da jornada de " + R.jornada) + " (vira hora extra)" + lei("jornada") + ".");
       if (folgas < 2) res.erros.push(nome + " tem " + (folgas === 1 ? "só 1 folga" : "nenhuma folga") + " na semana. Na escala 5x2 são 2; a lei exige pelo menos 1 descanso de 24 h" + lei("dsr") + ".");
       res.pessoas.push({ id: p.id, nome: nome, horas: h, folgas: folgas, erros: erros, extra: Math.max(0, h - lim), limite: lim });
     });
@@ -1300,7 +1339,7 @@
   // Quantos turnos o horário pede na semana (pessoas ao mesmo tempo × turnos do dia) e quantas
   // pessoas isso exige: cada uma faz no máximo 5 turnos (2 folgas). É isso que limita, não as horas.
   function contaTurnos(s, v) {
-    var R = VERSOES[v], dias = montarDias(s.funcionamento, regrasMotor(s, v)), total = 0, porDia = {};
+    var R = versaoEf(s, v), dias = montarDias(s.funcionamento, regrasMotor(s, v)), total = 0, porDia = {};
     DIAS.forEach(function (d) {
       var f = s.funcionamento[d]; if (!f) return;
       var n = Math.max(1, (dias[d] && dias[d].turnos || []).length) * Math.max(1, Number(f.pessoas) || 1);
@@ -1317,7 +1356,7 @@
   // ainda falta. Vale a pior das semanas A e B: é isso que o dono vê depois de aplicar (memória por dados de entrada).
   var simCache = {};
   function simularContratacao(s, v, sem, n, h) {
-    var k = JSON.stringify([s.funcionamento, s.equipe, v, sem, n, h || 0, s.intervalo, imin(s), s.funcoes, s.picos]);
+    var k = JSON.stringify([s.funcionamento, s.equipe, v, sem, n, h || 0, s.intervalo, imin(s), s.regras, s.funcoes, s.picos]);
     if (simCache[k]) return simCache[k];
     var s2 = { negocio: s.negocio, funcionamento: s.funcionamento, custos: s.custos, intervalo: s.intervalo, intervaloMin: imin(s), regras: s.regras, funcoes: s.funcoes, picos: s.picos, equipe: s.equipe.slice(), escalas: {} };
     for (var i = 0; i < n; i++) s2.equipe.push({ id: "sim" + i, nome: "", funcao: "", naoPode: [] });
@@ -1333,12 +1372,12 @@
   function custoPessoa(p, s, v) {
     var enc = Number(s.custos.encargos) || 1;
     if (Number(p.salario) > 0) return Number(p.salario) * enc;
-    return (Number(s.custos.salario) || 0) * enc * (parcial(p, v) || jornadaPropria(p, v) ? limiteSemana(p, v) / VERSOES[v].jornadaSemanal : 1);
+    return (Number(s.custos.salario) || 0) * enc * (parcial(p, v, s) || jornadaPropria(p, v, s) ? limiteSemana(p, v, s) / versaoEf(s, v).jornadaSemanal : 1);
   }
 
   // Saídas para cobrir as horas descobertas, com custo mensal.
   function custos(s, v, calc) {
-    var R = VERSOES[v], C = s.custos;
+    var R = versaoEf(s, v), C = s.custos;
     var sal = Number(C.salario) || 0, enc = Number(C.encargos) || 1, adic = (Number(C.he) || 50) / 100;
     var valorHora = sal / (R.jornadaSemanal * 5);
     var folha = s.equipe.reduce(function (t, p) { return t + custoPessoa(p, s, v); }, 0);
@@ -1396,7 +1435,7 @@
       var diasTxt = function (ds) { return (ds || []).map(function (d) { return NOME_DIA_CURTO[d].toLowerCase(); }).join(", "); };
       if (esc0) {
         custoContr = esc0.custo;
-        txtContr = (esc0.n ? esc0.n + (esc0.n === 1 ? " pessoa" : " pessoas") + " em tempo integral (" + R.rotulo + ")" + (esc0.h ? " e " : "") : "") +
+        txtContr = (esc0.n ? esc0.n + (esc0.n === 1 ? " pessoa" : " pessoas") + " em tempo integral (" + R.jornada + ")" + (esc0.h ? " e " : "") : "") +
           (esc0.h ? (esc0.n ? "1 em" : "1 pessoa em") + " meio período de " + esc0.h + " h por semana, nos horários que faltam (" + diasTxt(esc0.dias) + ")" : "") +
           ", com salário de " + brl(sal) + (esc0.h ? " (proporcional no meio período)" : "") + " × " + String(enc).replace(".", ",") + " de encargos.";
         if (esc0.falta > 0.01) txtContr += " Mesmo assim ainda ficam " + horas(esc0.falta) + " sem cobertura por semana: vale rever o horário ou o número de pessoas por dia.";
@@ -1427,14 +1466,14 @@
   /* ------------------------------------------------------------------ */
 
   function render() {
-    var v = state.versao, sem = state.semana, R = VERSOES[v];
+    var v = state.versao, sem = state.semana, R = versaoEf(state, v);
     var calc = calcular(state, v, sem);
     var cus = custos(state, v, calc);
 
     document.title = "Escala 5x2 · " + (state.negocio.nome || "Jornada 40h") + " · " + R.rotulo;
     $("#tNegocio").textContent = state.negocio.nome || "Minha escala";
     $("#tSemana").textContent = "· " + R.rotulo + " · semana " + sem;
-    $("#tSub").textContent = "Escala 5x2 da equipe na jornada de " + R.rotulo + " (" + R.quando + "), semana " + sem + " do rodízio.";
+    $("#tSub").textContent = "Escala 5x2 da equipe na jornada de " + R.rotulo + " (" + R.quando + ")" + (R.cct ? ", com a convenção coletiva: " + R.jornada + " por semana" + (R.jornadaDiariaMax < VERSOES[v].jornadaDiariaMax ? " e até " + hm(R.jornadaDiariaMax) + " por dia" : "") : "") + ", semana " + sem + " do rodízio.";
     $("#sbNegocio").textContent = state.negocio.nome || "Meu negócio";
     $("#sbTipo").textContent = [state.negocio.tipo, state.equipe.length + (state.equipe.length === 1 ? " pessoa" : " pessoas")].filter(Boolean).join(" · ");
     var hr = new Date().getHours();
@@ -1544,7 +1583,7 @@
       DIAS.forEach(function (d) {
         var f = state.funcionamento[d]; if (!f) return;
         var c = celula(state, v, sem, p.id, d);
-        if (c.tipo !== "turno" && parcial(p, v)) return; // meio período: só aparece nos dias em que trabalha
+        if (c.tipo !== "turno" && parcial(p, v, state)) return; // meio período: só aparece nos dias em que trabalha
         mapa[grupoDe(c, f)][d].push({ p: p, i: i, c: c, err: !!calc.pessoas[i].erros[d], mais: c.tipo === "turno" && !!calc.aMais[p.id + "|" + d] });
       });
     });
@@ -1580,12 +1619,12 @@
   }
 
   function renderEquipe(calc) {
-    var R = VERSOES[state.versao];
+    var R = versaoEf(state, state.versao);
     var h = state.equipe.map(function (p, i) {
       var pc = calc.pessoas[i], over = pc.horas > pc.limite + 1e-9;
       var tags = [];
-      if (parcial(p, state.versao)) tags.push("meio período " + p.horas + " h");
-      if (jornadaPropria(p, state.versao)) tags.push(String(p.horasDia).replace(".", ",") + " h/dia" + (pc.limite < Number(p.horasDia) * 5 - 1e-9 ? ", " + horas(pc.limite) + " na semana" : ""));
+      if (parcial(p, state.versao, state)) tags.push("meio período " + p.horas + " h");
+      if (jornadaPropria(p, state.versao, state)) tags.push(String(p.horasDia).replace(".", ",") + " h/dia" + (pc.limite < Number(p.horasDia) * 5 - 1e-9 ? ", " + horas(pc.limite) + " na semana" : ""));
       if (p.folgaFixa) tags.push("folga " + NOME_DIA_CURTO[p.folgaFixa].toLowerCase());
       if (p.naoPode && p.naoPode.length) tags.push("não pode " + p.naoPode.map(function (d) { return NOME_DIA_CURTO[d].toLowerCase(); }).join(", "));
       return '<button type="button" class="pp-chip c' + (i % 8) + '" data-pessoa="' + p.id + '" title="Editar ' + esc(p.nome) + '"><span class="ini">' + esc(iniciais(pc.nome)) + "</span><span><b>" + esc(pc.nome) + '</b><small><span class="' + (over ? "over" : "") + '">' + horas(pc.horas) + "</span>" + (calc.ciclo && calc.ciclo[i].difere ? ' <span class="media">(média ' + horas(calc.ciclo[i].media) + ")</span>" : "") + (p.funcao ? " · " + esc(p.funcao) : "") + (tags.length ? " · " + esc(tags.join(" · ")) : "") + "</small></span></button>";
@@ -1595,7 +1634,7 @@
 
   // Explica a escala com os números dela: turnos de cada dia e a conta das horas.
   function renderExplica(calc) {
-    var R = VERSOES[state.versao];
+    var R = versaoEf(state, state.versao);
     var dias = montarDias(state.funcionamento, regrasMotor(state, state.versao));
     var grupos = [];
     DIAS.forEach(function (d) {
@@ -1625,9 +1664,9 @@
     DIAS.forEach(function (d) { pede += horasPedidas(state, d); });
     var trab = calc.pessoas.reduce(function (t, p) { return t + p.horas; }, 0);
     var capac = calc.pessoas.reduce(function (t, p) { return t + p.limite; }, 0);
-    var nParc = state.equipe.filter(function (p) { return parcial(p, state.versao); }).length, nInt = state.equipe.length - nParc;
+    var nParc = state.equipe.filter(function (p) { return parcial(p, state.versao, state); }).length, nInt = state.equipe.length - nParc;
     var conta = "<p><b>A conta das horas.</b> O seu horário pede <b>" + horas(pede) + "</b> de trabalho por semana (horas abertas × pessoas ao mesmo tempo). " +
-      "A equipe tem até <b>" + horas(capac) + "</b> (" + nInt + " × " + R.rotulo + (nParc ? " + " + (nParc === 1 ? "1 meio período" : nParc + " meios períodos") : "") + ") e está escalada para <b>" + horas(trab) + "</b>. ";
+      "A equipe tem até <b>" + horas(capac) + "</b> (" + nInt + " × " + R.jornada + (nParc ? " + " + (nParc === 1 ? "1 meio período" : nParc + " meios períodos") : "") + ") e está escalada para <b>" + horas(trab) + "</b>. ";
     if (calc.falta > 0.01) {
       conta += (calc.sobra > 0.01 ? horas(calc.sobra) + " dessas horas caem em horários que já têm gente suficiente (quando os turnos se cruzam) e não cobrem outro horário. " : "") +
         "Por isso ficam <b>" + horas(calc.falta) + " sem cobertura</b>" + (pede > capac ? ", e só a diferença entre o que o horário pede e o que a equipe tem já dá " + horas(pede - capac) + "." : ".") +
@@ -1640,11 +1679,11 @@
       (calc.falta <= 0.01 && ct.pessoas > nInt ? " O meio período cobre os turnos que faltavam." : "") +
       (calc.falta > 0.01 && ct.pessoas > state.equipe.length ? " Faltam os turnos de " + (ct.pessoas - state.equipe.length) + (ct.pessoas - state.equipe.length === 1 ? " pessoa" : " pessoas") + ", mesmo que a soma das horas pareça dar. O card de custos mostra a saída mais barata, que pode ser um meio período só nos dias que faltam." : "") + "</p>";
     $("#explicaTxt").innerHTML = "<ul>" + li.join("") + "</ul>" + conta +
-      "<p><b>Folgas.</b> Cada pessoa tem 2 folgas por semana e pelo menos 11 h de descanso entre um dia e outro. Quem folga no fim de semana alterna entre as semanas A e B, para ninguém trabalhar todo sábado e domingo.</p>" + baseLegal();
+      "<p><b>Folgas.</b> Cada pessoa tem 2 folgas por semana e pelo menos 11 h de descanso entre um dia e outro. Quem folga no fim de semana alterna entre as semanas A e B, para ninguém trabalhar todo sábado e domingo." + (domTodos(state) && state.funcionamento.dom ? " Pela convenção coletiva, todos folgam no domingo a cada 2 semanas: metade da equipe na semana A, a outra metade na B." : "") + "</p>" + baseLegal();
   }
 
   function renderGradePessoa(calc) {
-    var v = state.versao, sem = state.semana, R = VERSOES[v];
+    var v = state.versao, sem = state.semana, R = versaoEf(state, v);
     var h = '<thead><tr><th class="p cap">Equipe</th>';
     h += thDias();
     h += '<th class="h cap">Horas</th></tr></thead><tbody>';
@@ -1677,7 +1716,7 @@
     $("#cSal").value = state.custos.salario;
     $("#cEnc").value = state.custos.encargos;
     $("#cHe").value = state.custos.he;
-    var nParc = state.equipe.filter(function (p) { return parcial(p, state.versao); }).length;
+    var nParc = state.equipe.filter(function (p) { return parcial(p, state.versao, state); }).length;
     var h = '<div class="op base"><b>Folha atual da equipe</b><span class="v">' + brl(cus.folha) + '/mês</span><p>' + state.equipe.length + " pessoas × salário × " + String(state.custos.encargos).replace(".", ",") + " de encargos" +
       (nParc ? " (" + (nParc === 1 ? "1 em meio período" : nParc + " em meio período") + ", com salário proporcional às horas)" : "") + ".</p></div>";
     var pl = state.plano;
@@ -1691,15 +1730,15 @@
         (o.acao ? '<button type="button" class="b ghost sm acao" data-acao="' + o.id + '">' + esc(o.acao) + "</button>" : "") + "</div>";
     });
     $("#opcoes").innerHTML = h;
-    var R = VERSOES[state.versao], C = state.custos, enc = Number(C.encargos) || 1, sal = Number(C.salario) || 0, adic = (Number(C.he) || 50) / 100;
+    var R = versaoEf(state, state.versao), C = state.custos, enc = Number(C.encargos) || 1, sal = Number(C.salario) || 0, adic = (Number(C.he) || 50) / 100;
     var calc = [
       "<b>Custo de um funcionário:</b> salário de " + brl(sal) + " × " + String(enc).replace(".", ",") + " = " + brl(sal * enc) + " por mês. O multiplicador junta encargos, férias, 13º e FGTS.",
-      "<b>Valor da hora:</b> " + brl(sal) + " ÷ " + (R.jornadaSemanal * 5) + " h por mês (" + R.rotulo + " × 5 semanas) = " + brl2(cus.valorHora) + ".",
+      "<b>Valor da hora:</b> " + brl(sal) + " ÷ " + (R.jornadaSemanal * 5) + " h por mês (" + R.jornada + " × 5 semanas) = " + brl2(cus.valorHora) + ".",
       "<b>Hora extra:</b> " + brl2(cus.valorHora) + " + " + Math.round(adic * 100) + "% = " + brl2(cus.valorHora * (1 + adic)) + " por hora, no máximo 2 h por pessoa por dia.",
       "<b>Horas sem cobertura por mês:</b> " + horas(cus.D) + " por semana × " + String(SEM_POR_MES).replace(".", ",") + " semanas = " + horas(cus.D * SEM_POR_MES) + "."
     ];
     if (cus.extraGrade > 0.01) calc.push("<b>Hora extra já na grade:</b> " + horas(cus.extraGrade) + " por semana, somada em todas as opções.");
-    calc.push("<b>Contratar:</b> tempo integral para cada " + R.rotulo + " que falta; o resto (até 30 h) vira contrato parcial com salário proporcional.");
+    calc.push("<b>Contratar:</b> tempo integral para cada " + R.jornada + " que falta; o resto (até 30 h) vira contrato parcial com salário proporcional.");
     $("#custoCalc").innerHTML = calc.map(function (x) { return "<li>" + x + "</li>"; }).join("");
   }
 
@@ -1714,7 +1753,9 @@
 
   function baseLegal() {
     var c = state && state.convencao, ap = c ? c.regras.filter(function (r) { return c.aplicadas.indexOf(r.tipo) >= 0; }) : [];
-    var cct = ap.length ? "<p><b>Convenção coletiva.</b> " + esc("Convenção " + c.nome + " aplicada: " + ap.map(textoRegraCct).join("; ") + ". No resto, vale a CLT.") + "</p>" : "";
+    var cct = ap.length ? "<p><b>Convenção coletiva.</b> " + esc("Convenção " + c.nome + " aplicada: " + ap.map(textoRegraCct).join("; ") + ". No resto, vale a CLT." +
+      (ap.some(function (r) { return r.tipo === "jornadaSemanal" || r.tipo === "jornadaDiaria"; }) ? " A jornada da convenção vale nas versões de 42 h e de 40 h sempre que é menor que a da lei; quando a lei pede menos, vale a lei." : "") +
+      (ap.some(function (r) { return r.tipo === "domingoTodos"; }) ? " A folga no domingo a cada 2 semanas vale para homens e mulheres." : "")) + "</p>" : "";
     return cct + '<p><b>Base legal.</b> Cada alerta da escala cita a regra de onde vem:</p><ul class="leis">' +
       ["jornada", "he", "interjornada", "dsr", "intervalo", "domingo", "mulher", "revezamento"].map(function (k) {
         var L = LEIS[k];
@@ -1735,17 +1776,17 @@
       return { id: p.id, A: hs[0], B: hs[1], media: (hs[0] + hs[1]) / 2, difere: Math.abs(hs[0] - hs[1]) > 0.01 };
     });
   }
-  function integralCheio(p, v) { return !parcial(p, v) && !jornadaPropria(p, v); }
+  function integralCheio(p, v, s) { return !parcial(p, v, s) && !jornadaPropria(p, v, s); }
 
   // Dias em que o turno de quem é tempo integral sai mais curto que a jornada do dia (domingo de 6,5 h, sábado
   // de 4 h…): menor turno do dia e quantos turnos desse dia as integrais fazem nas semanas A e B, por pessoa.
   function diasCurtos(s, v) {
-    var J = VERSOES[v].jornadaDiariaMax, out = [];
+    var J = versaoEf(s, v).jornadaDiariaMax, out = [];
     DIAS.forEach(function (d) {
       if (!s.funcionamento[d]) return;
       var menor = Infinity, curto = false, n = 0, porPessoa = {};
       s.equipe.forEach(function (p) {
-        if (!integralCheio(p, v)) return;
+        if (!integralCheio(p, v, s)) return;
         SEMANAS.forEach(function (w) {
           var c = s.escalas[v][w] ? celula(s, v, w, p.id, d) : null;
           if (!c || c.tipo !== "turno") return;
@@ -1768,7 +1809,7 @@
   function textosHorasDiferentes(s, calc, ciclo) {
     var v = s.versao, ints = [];
     ciclo = ciclo || horasCiclo(s, v);
-    s.equipe.forEach(function (p, i) { if (integralCheio(p, v) && calc.pessoas[i]) ints.push({ p: p, h: Math.round(ciclo[i].media * 100) / 100, nome: calc.pessoas[i].nome }); });
+    s.equipe.forEach(function (p, i) { if (integralCheio(p, v, s) && calc.pessoas[i]) ints.push({ p: p, h: Math.round(ciclo[i].media * 100) / 100, nome: calc.pessoas[i].nome }); });
     if (ints.length < 2) return [];
     var cont = {}, moda = null;
     ints.forEach(function (x) { cont[x.h] = (cont[x.h] || 0) + 1; if (moda === null || cont[x.h] > cont[moda]) moda = x.h; });
@@ -1804,14 +1845,14 @@
 
   // Nota da grade: as horas mudam de uma semana para a outra, mas no ciclo A+B são iguais para todo o tempo integral.
   function textoNotaCiclo(s, v, ciclo) {
-    var ints = s.equipe.map(function (p, i) { return { p: p, c: ciclo[i] }; }).filter(function (x) { return integralCheio(x.p, v); });
+    var ints = s.equipe.map(function (p, i) { return { p: p, c: ciclo[i] }; }).filter(function (x) { return integralCheio(x.p, v, s); });
     if (ints.length < 2 || !ints.some(function (x) { return x.c.difere; })) return "";
     var ms = ints.map(function (x) { return x.c.A + x.c.B; });
     if (Math.max.apply(null, ms) - Math.min.apply(null, ms) > 0.01) return "";
     var cur = diasCurtos(s, v);
     if (!cur.length) return "";
     var um = cur.length === 1, x = cur[0], abre = um ? dur({ inicio: s.funcionamento[x.d].abre, fim: s.funcionamento[x.d].fecha }) : 0;
-    var inicio = um && abre < VERSOES[v].jornadaDiariaMax + 0.01
+    var inicio = um && abre < versaoEf(s, v).jornadaDiariaMax + 0.01
       ? (x.d === "sab" || x.d === "dom" ? "No " : "Na ") + NOME_DIA[x.d].toLowerCase() + " a loja abre só " + horas(abre) + ", então quem trabalha nesse dia faz um turno mais curto (" + horas(x.h) + ")"
       : "O turno é mais curto em " + textoDiasCurtos(cur) + ", então quem trabalha " + (um ? "nesse dia" : "nesses dias") + " faz menos horas na semana";
     return inicio + ". As horas mudam de uma semana para a outra porque o rodízio troca quem pega esse turno; somando as semanas A e B, todo mundo do tempo integral fica com " +
@@ -1841,7 +1882,7 @@
     // Domingo: no comércio, o descanso precisa cair no domingo ao menos 1 vez a cada 3 semanas.
     if (state.funcionamento.dom) {
       var mu = mulheresSemDomingo(state);
-      if (mu.length) li.push('<li class="erro">' + esc(textoMulherDomingo(mu)) + "</li>");
+      if (mu.length) li.push('<li class="erro">' + esc(textoMulherDomingo(mu, state)) + "</li>");
       var semDomingo = trabalhaTodoDomingo(state).filter(function (n) { return mu.indexOf(n) < 0; });
       if (semDomingo.length) li.push("<li>" + esc(semDomingo.join(", ")) + (semDomingo.length === 1 ? " trabalha" : " trabalham") + " no domingo nas semanas A e B. No comércio, a folga precisa cair no domingo pelo menos 1 vez a cada 3 semanas" + esc(lei("domingo")) + ": ajuste numa das semanas.</li>");
     }
@@ -1943,7 +1984,7 @@
     var p = state.equipe.filter(function (x) { return x.id === id; })[0];
     if (!p) return;
     var c = celula(state, state.versao, state.semana, id, d);
-    var R = VERSOES[state.versao];
+    var R = versaoEf(state, state.versao);
     var f = state.funcionamento[d];
     editando = { id: id, d: d };
     $("#dlgTitulo").textContent = p.nome + " · " + NOME_DIA[d];
@@ -1966,7 +2007,7 @@
     var tipo = (document.querySelector("#dlgForm input[name=tipo]:checked") || {}).value;
     $("#dlgTurno").style.display = tipo === "turno" ? "" : "none";
     var c = { inicio: $("#dlgIni").value, fim: $("#dlgFim").value };
-    var R = VERSOES[state.versao];
+    var R = versaoEf(state, state.versao);
     var d = trab(c, state), p = pausaMin(c, state);
     $("#dlgDur").textContent = horas(d) + (p ? " de trabalho + " + (p >= 60 ? hm(p / 60) : p + " min") + " de almoço" : "") + (d > R.jornadaDiariaMax + 2 + 1e-9 ? " · acima do limite de " + horas(R.jornadaDiariaMax + 2) + " por dia" : d > R.jornadaDiariaMax + 1e-9 ? " · " + horas(d - R.jornadaDiariaMax) + " de hora extra" : "") + (!fora(state) && d > 6 ? " · inclui 1 h de intervalo a combinar" : "");
   }
@@ -2228,13 +2269,13 @@
           '<button type="button" class="b ghost sm" data-dica="desfazer">Desfazer</button>');
       } else if (acao === "remover") {
         snap = JSON.stringify(state);
-        state.regras = { domingoMulher: true };
+        state.regras = { domingoMulher: true }; // tira também jornada e domingo da convenção
         delete state.convencao;
         if (state.briefingAplicado) { delete state.briefingAplicado.convencao; delete state.briefingAplicado.convencaoFalhou; }
         gerarTudo(state); state.pendente = false;
         salvar(); renderCfg(); render();
         desfazerSnap = snap;
-        dica("<b>Convenção removida.</b> Volta a valer a CLT, com a folga da mulher no domingo a cada 2 semanas. Intervalo, hora extra e salário ficam como estão.",
+        dica("<b>Convenção removida.</b> Volta a valer a CLT: jornada da lei e folga da mulher no domingo a cada 2 semanas. Intervalo, hora extra e salário ficam como estão.",
           '<button type="button" class="b ghost sm" data-dica="desfazer">Desfazer</button>');
       }
     });
@@ -2427,7 +2468,7 @@
   // horários que faltam), remonta e mostra o antes e depois em horas e em reais, com Desfazer.
   // A saída "Contratar" (custos) aplicada numa cópia de s: entra a gente a contratar e a escala é montada de novo.
   function comPlano(s, op) {
-    var antes = metricas(s), P = op.plano, R = VERSOES[s.versao], novo = clone(s);
+    var antes = metricas(s), P = op.plano, R = versaoEf(s, s.versao), novo = clone(s);
     for (var i = 0; i < P.n; i++) novo.equipe.push({ id: uid(), nome: "Contratação " + (i + 1), funcao: "a contratar", salario: null, horas: null, folgaFixa: "", naoPode: [] });
     if (P.h) novo.equipe.push({ id: uid(), nome: "Meio período", funcao: "a contratar", salario: null, horas: P.h, folgaFixa: "", naoPode: [] });
     gerarTudo(novo); novo.pendente = false;
@@ -2468,12 +2509,13 @@
     }).map(function (p) { return p.nome; });
   }
 
-  // Mulheres com turno no domingo nas semanas A e B (a folga precisa cair no domingo a cada 2 semanas).
+  // Mulheres (ou todos, com a convenção de domingo a cada 2 semanas) com turno no domingo nas semanas A e B
+  // (a folga precisa cair no domingo a cada 2 semanas).
   function mulheresSemDomingo(s, v) {
-    if (!s.funcionamento.dom || !domMulher(s)) return [];
+    if (!s.funcionamento.dom || !(domMulher(s) || domTodos(s))) return [];
     v = v || s.versao;
     return s.equipe.filter(function (p) {
-      return p.sexo === "F" && SEMANAS.every(function (w) { return celula(s, v, w, p.id, "dom").tipo === "turno"; });
+      return domQuinzenal(s, p) && SEMANAS.every(function (w) { return celula(s, v, w, p.id, "dom").tipo === "turno"; });
     }).map(function (p) { return p.nome; });
   }
 
@@ -2540,15 +2582,15 @@
 
   function contextoIA(s) {
     s = s || state;
-    var R = VERSOES[s.versao], m = metricas(s), c = m.calc, ciclo = horasCiclo(s, s.versao);
+    var R = versaoEf(s, s.versao), m = metricas(s), c = m.calc, ciclo = horasCiclo(s, s.versao);
     return {
       versao: s.versao, semana: s.semana,
-      regras: { jornadaSemanal: R.jornadaSemanal, jornadaDiariaMax: R.jornadaDiariaMax, almocoForaDaJornada: fora(s), intervaloMin: imin(s) },
+      regras: { jornadaSemanal: R.jornadaSemanal, jornadaDiariaMax: R.jornadaDiariaMax, almocoForaDaJornada: fora(s), intervaloMin: imin(s), folgaNoDomingoACada2SemanasParaTodos: domTodos(s) },
       negocio: s.negocio,
       funcionamento: DIAS.reduce(function (o, d) { var f = s.funcionamento[d]; o[d] = f ? { aberto: true, abre: f.abre, fecha: f.fecha, pessoas: Number(f.pessoas) || 1 } : { aberto: false, abre: "", fecha: "", pessoas: 0 }; return o; }, {}),
       funcoes: (s.funcoes || []).map(function (f) { return f.nome; }),
       picos: picosMotor(s),
-      equipe: s.equipe.map(function (p) { return { id: p.id, nome: p.nome, funcao: p.funcao, salario: p.salario || 0, horas: parcial(p, s.versao) || jornadaPropria(p, s.versao) ? Number(p.horas) || 0 : 0, horasDia: Number(p.horasDia) || 0, folgaFixa: p.folgaFixa || "", naoPode: p.naoPode || [], sexo: p.sexo || "", naoFolgaCom: p.naoFolgaCom || [] }; }),
+      equipe: s.equipe.map(function (p) { return { id: p.id, nome: p.nome, funcao: p.funcao, salario: p.salario || 0, horas: parcial(p, s.versao, s) || jornadaPropria(p, s.versao, s) ? Number(p.horas) || 0 : 0, horasDia: Number(p.horasDia) || 0, folgaFixa: p.folgaFixa || "", naoPode: p.naoPode || [], sexo: p.sexo || "", naoFolgaCom: p.naoFolgaCom || [] }; }),
       custos: s.custos,
       grade: s.equipe.map(function (p, i) {
         return { pessoaId: p.id, nome: p.nome, horasSemana: c.pessoas[i].horas, horasMediaAeB: Math.round(ciclo[i].media * 100) / 100, dias: DIAS.reduce(function (o, d) {
@@ -2925,7 +2967,7 @@
 
   function resumoEscala() {
     var abertos = DIAS.filter(function (d) { return state.funcionamento[d]; }).length;
-    return state.equipe.length + (state.equipe.length === 1 ? " pessoa" : " pessoas") + " · " + abertos + " dias abertos · jornada de " + VERSOES[state.versao].jornadaSemanal + " h";
+    return state.equipe.length + (state.equipe.length === 1 ? " pessoa" : " pessoas") + " · " + abertos + " dias abertos · jornada de " + versaoEf(state, state.versao).jornadaSemanal + " h";
   }
 
   // 1ª chamada: a proposta. Se ela muda a grade, 2ª chamada: a IA confere a escala que o painel montou de
@@ -2985,7 +3027,7 @@
         atualizar();
         return chamarIA({ pedido: pedido, contexto: contextoIA(), historico: t.historico, rodada: t.rodada, conferir: {
           suaPropostaAnterior: { resumo: r1.resumo, mudancas: r1.mudancas, avisos: r1.avisos },
-          equipeDepois: previa1.equipe.map(function (p) { return { id: p.id, nome: p.nome, horas: parcial(p, previa1.versao) ? Number(p.horas) : 0, folgaFixa: p.folgaFixa || "", naoPode: p.naoPode || [] }; }),
+          equipeDepois: previa1.equipe.map(function (p) { return { id: p.id, nome: p.nome, horas: parcial(p, previa1.versao, previa1) ? Number(p.horas) : 0, folgaFixa: p.folgaFixa || "", naoPode: p.naoPode || [] }; }),
           semanas: semanasIA(previa1)
         } }).then(function (y) {
           if (y.status === 401) { location.href = PAINEL.login; return; }
@@ -3161,9 +3203,9 @@
   // p (opcional): quem tem jornada própria recebe um turno do tamanho dela, não o da linha.
   function turnoDoGrupo(g, d, faixa, p, st) {
     var S = st || state;
-    var prop = p && jornadaPropria(p, S.versao);
+    var prop = p && jornadaPropria(p, S.versao, S);
     if (faixa && !prop) { var t = faixa.split("-"); return { inicio: t[0], fim: t[1] }; }
-    var f = S.funcionamento[d], R = VERSOES[S.versao], J = presencaDe(Math.round(R.jornadaDiariaMax * 60), fora(S), imin(S));
+    var f = S.funcionamento[d], R = versaoEf(S, S.versao), J = presencaDe(Math.round(R.jornadaDiariaMax * 60), fora(S), imin(S));
     var dia = montarDias(S.funcionamento, regrasMotor(S, S.versao))[d];
     if (prop) {
       // Jornada própria: só turnos do tamanho dela; o do grupo, senão o mais perto (fechamento = o último).
@@ -3297,12 +3339,12 @@
   // Escalas montadas antes de 23/10/2026 têm o almoço dentro do turno. No próximo acesso o dono vê a
   // mudança com os números da escala dele e decide: aplicar (monta de novo) ou manter como está.
   function abrirAlmoco() {
-    var v = state.versao, R = VERSOES[v];
+    var v = state.versao, R = versaoEf(state, v);
     var hoje = JSON.parse(JSON.stringify(state)); hoje.intervalo = "fora"; // mesma grade, almoço descontado
     var novo = JSON.parse(JSON.stringify(state)); novo.intervalo = "fora"; gerarTudo(novo); novo.pendente = false;
     var a = metricas(hoje), b = metricas(novo);
     var media = function (m, s) {
-      var ps = m.calc.pessoas.filter(function (x, i) { return !parcial(s.equipe[i], v); });
+      var ps = m.calc.pessoas.filter(function (x, i) { return !parcial(s.equipe[i], v, s); });
       return ps.length ? ps.reduce(function (t, x) { return t + x.horas; }, 0) / ps.length : 0;
     };
     var J = R.jornadaDiariaMax, linha = function (rot, va, vb, fmt, menorMelhor) {
@@ -3337,8 +3379,9 @@
   // com o ajuste proposto e o antes/depois. Aplicar (com Desfazer) ou Pular, que só vale até fechar o navegador.
   var REV_KEY = "j40h:revisao-pulada";
 
-  function textoMulherDomingo(mu) {
-    return mu.join(", ") + (mu.length === 1 ? " trabalha" : " trabalham") + " no domingo nas semanas A e B; a folga da mulher precisa cair no domingo pelo menos 1 vez a cada 2 semanas" + lei("mulher") + ".";
+  function textoMulherDomingo(mu, s) {
+    return mu.join(", ") + (mu.length === 1 ? " trabalha" : " trabalham") + " no domingo nas semanas A e B; " +
+      (domTodos(s) ? "pela convenção coletiva, a folga precisa cair no domingo pelo menos 1 vez a cada 2 semanas." : "a folga da mulher precisa cair no domingo pelo menos 1 vez a cada 2 semanas" + lei("mulher") + ".");
   }
 
   function problemasLei(s, v) {
@@ -3346,7 +3389,7 @@
     SEMANAS.forEach(function (w) { calcular(s, v, w).erros.forEach(function (e) { l.push({ w: w, txt: e }); }); });
     var mu = mulheresSemDomingo(s, v);
     var dom = trabalhaTodoDomingo(s, v).filter(function (n) { return mu.indexOf(n) < 0; });
-    if (mu.length) l.push({ w: "", txt: textoMulherDomingo(mu) });
+    if (mu.length) l.push({ w: "", txt: textoMulherDomingo(mu, s) });
     if (dom.length) l.push({ w: "", txt: dom.join(", ") + (dom.length === 1 ? " trabalha" : " trabalham") + " no domingo nas semanas A e B; no comércio, a folga precisa cair no domingo pelo menos 1 vez a cada 3 semanas" + lei("domingo") + "." });
     return l;
   }
@@ -3376,7 +3419,7 @@
   }
 
   function abrirRevisao() {
-    var v = state.versao, R = VERSOES[v];
+    var v = state.versao, R = versaoEf(state, v);
     var lei_ = Object.keys(VERSOES).reduce(function (l, x) { return l.concat(problemasLei(state, x).map(function (p) { return VERSOES[x].rotulo + (p.w ? ", semana " + p.w : "") + ": " + p.txt; })); }, []);
     var corr = lei_.length ? corrigirLei(state) : null;
     var pior = piorSemana(state, v), op = pior.falta > 0.01 ? opContratar(state) : null;

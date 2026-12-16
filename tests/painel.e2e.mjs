@@ -544,17 +544,20 @@ try {
       const fd = new FormData(); fd.append("arquivo", new Blob([c], { type: t }), n);
       return fetch("/painel/api/ia/convencao", { method: "POST", body: fd }).then(async r => ({ status: r.status, corpo: await r.json() }));
     }, [conteudo, tipo, nome]);
-    const texto = () => cc.evaluate(t => fetch("/painel/api/ia/convencao", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ texto: t }) })
-      .then(async r => ({ status: r.status, corpo: await r.json() })), "Cláusula 12ª. Intervalo de duas horas. ".repeat(20));
+    const texto = (x = "") => cc.evaluate(t => fetch("/painel/api/ia/convencao", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ texto: t }) })
+      .then(async r => ({ status: r.status, corpo: await r.json() })), "Cláusula 12ª. Intervalo de duas horas. ".repeat(20) + x);
     ok((await envia("isto não é pdf", "text/plain", "cct.txt")).status === 400, "convenção: arquivo que não é PDF → 400");
     ok((await envia("<html>falso</html>", "application/pdf", "cct.pdf")).status === 400, "convenção: PDF falso (sem %PDF-) → 400");
     const r1 = await envia("%PDF-1.4\n% teste\n%%EOF\n", "application/pdf", "cct.pdf");
     const c = r1.corpo.convencao || {};
-    ok(r1.status === 200 && c.registro === "MG001068/2025" && Array.isArray(c.regras) && Array.isArray(c.outras) && c.outras.length === 2,
+    ok(r1.status === 200 && c.registro === "MG001068/2025" && Array.isArray(c.regras) && Array.isArray(c.outras) && c.outras.length === 3,
       "convenção: PDF lido devolve nome, registro, regras e outras: " + JSON.stringify(r1).slice(0, 300));
-    ok(JSON.stringify(c.regras.map(r => r.tipo)) === '["intervaloMin","domingoMulher","adicionalHE","pisoSalarial"]' && c.regras[1].valor === false && c.regras[0].valor === 120,
-      "convenção: só os tipos que a escala aplica (tipo desconhecido sai): " + JSON.stringify(c.regras.map(r => [r.tipo, r.valor])));
-    ok((await texto()).status === 200, "convenção: texto colado → 200");
+    ok(JSON.stringify(c.regras.map(r => r.tipo)) === '["jornadaSemanal","intervaloMin","domingoMulher","adicionalHE","pisoSalarial"]' && c.regras[0].valor === 40 && c.regras[2].valor === false && c.regras[1].valor === 120,
+      "convenção: só os tipos que a escala aplica (tipo desconhecido e jornada diária fora da faixa saem): " + JSON.stringify(c.regras.map(r => [r.tipo, r.valor])));
+    ok(/3 semanas/.test(c.outras[0].texto) && c.outras[0].clausula === "cláusula 14ª", "convenção: domingo a cada 3 semanas vira outra regra (a escala A/B não aplica): " + JSON.stringify(c.outras[0]));
+    const rT = await texto("[todos]"), cT = rT.corpo.convencao || {};
+    ok(rT.status === 200 && JSON.stringify((cT.regras || []).map(r => [r.tipo, r.valor])) === '[["domingoTodos",2],["jornadaDiaria",7.3]]' && cT.outras.length === 0,
+      "convenção: domingo a cada 2 semanas para todos, jornada diária arredondada, repetido e jornada semanal fora da faixa saem: " + JSON.stringify(cT).slice(0, 300));
     ok((await texto()).status === 200, "convenção: 3ª leitura do dia → 200");
     const r4 = await texto();
     ok(r4.status === 429 && /3 convenções hoje/.test(r4.corpo.erro || ""), "convenção: 4ª leitura do dia → 429: " + JSON.stringify(r4));

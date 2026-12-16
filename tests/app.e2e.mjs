@@ -934,11 +934,12 @@ try {
     const ev = []; pv.on("pageerror", e => ev.push(e.message));
     await pv.addInitScript(painel);
     const puts = [], lidas = [];
+    let cctAtual = CCT;
     await pv.route("**/painel/api/escala", r => {
       if (r.request().method() === "PUT") { puts.push(JSON.parse(r.request().postData())); return r.fulfill({ status: 200, contentType: "application/json", body: '{"ok":true}' }); }
       return r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ estado: comMulheres }) });
     });
-    await pv.route("**/painel/api/ia/convencao", r => { lidas.push(r.request().postDataBuffer() || Buffer.alloc(0)); return r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ convencao: CCT }) }); });
+    await pv.route("**/painel/api/ia/convencao", r => { lidas.push(r.request().postDataBuffer() || Buffer.alloc(0)); return r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ convencao: cctAtual }) }); });
     await pv.goto(BASE + "/app/");
     await pv.waitForSelector("#grid button.cell");
     await pv.evaluate(() => { document.querySelector("#cfg").open = true; });
@@ -974,6 +975,47 @@ try {
     await pv.click("[data-cct=remover]");
     const st2 = await pv.evaluate(() => window.__j40h.state);
     ok(st2.regras.domingoMulher === true && !st2.convencao && st2.intervaloMin === 120, "convenção: remover volta o art. 386 e mantém o resto");
+
+    // Jornada menor que a da lei e folga no domingo a cada 2 semanas para todos.
+    cctAtual = { nome: "CCT Jornada 40", registro: "", vigencia: "", categoria: "Comércio", outras: [],
+      regras: [{ tipo: "jornadaSemanal", valor: 40, texto: "", clausula: "cláusula 8ª" }, { tipo: "domingoTodos", valor: 2, texto: "", clausula: "cláusula 14ª" },
+        { tipo: "jornadaDiaria", valor: 9, texto: "", clausula: "cláusula 9ª" }] };
+    await pv.fill("#cctTexto", "convenção com jornada de 40 h");
+    await pv.click("[data-cct=ler]");
+    await pv.waitForSelector("[data-cct-tipo=jornadaSemanal]");
+    const card2 = await pv.textContent("#cct");
+    ok(/Jornada de 40 h por semana \(cláusula 8ª\)/.test(card2) && /Folga no domingo a cada 2 semanas para todos \(cláusula 14ª\)/.test(card2) && /Jornada de até 9 h por dia \(cláusula 9ª\) — não é menor que a jornada da lei/.test(card2),
+      "convenção: card mostra jornada, domingo para todos e jornada diária que não muda: " + card2.slice(0, 400));
+    await pv.click("[data-cct=aplicar]");
+    const st3 = await pv.evaluate(() => window.__j40h.state);
+    ok(st3.regras.jornadaSemanal === 40 && st3.regras.domingoTodos === 2 && !("jornadaDiaria" in st3.regras) && JSON.stringify(st3.convencao.aplicadas) === '["jornadaSemanal","domingoTodos"]',
+      "convenção: aplica jornada de 40 h e domingo para todos; jornada diária maior que a da lei não entra: " + JSON.stringify([st3.regras, st3.convencao.aplicadas]));
+    const conf = await pv.evaluate(() => {
+      const J = window.__j40h, s = J.state, out = {};
+      ["42", "40"].forEach(v => {
+        const cs = ["A", "B"].map(w => J.calcular(s, v, w));
+        const tot = s.equipe.map((p, i) => cs[0].pessoas[i].horas + cs[1].pessoas[i].horas);
+        out[v] = { max: Math.max(...cs.flatMap(c => c.pessoas.map(x => x.horas))), erros: J.problemasLei(s, v).map(x => x.txt), espalho: Math.max(...tot) - Math.min(...tot),
+          semDom: s.equipe.filter(p => ["A", "B"].every(w => s.escalas[v][w][p.id].dom.tipo === "turno")).map(p => p.nome) };
+      });
+      return out;
+    });
+    ok(["42", "40"].every(v => conf[v].max <= 40 + 1e-9), "jornada da convenção: ninguém passa de 40 h por semana nas versões 42 e 40: " + JSON.stringify(conf));
+    ok(["42", "40"].every(v => !conf[v].erros.length), "jornada da convenção: nenhum ponto fora da lei: " + JSON.stringify([conf["42"].erros, conf["40"].erros]));
+    ok(["42", "40"].every(v => conf[v].espalho < 0.01), "jornada da convenção: horas iguais no ciclo A+B: " + JSON.stringify([conf["42"].espalho, conf["40"].espalho]));
+    ok(["42", "40"].every(v => !conf[v].semDom.length), "domingo para todos: cada pessoa folga no domingo na semana A ou na B: " + JSON.stringify([conf["42"].semDom, conf["40"].semDom]));
+    const exp2 = await pv.evaluate(() => document.querySelector("#explicaTxt").textContent + " | " + document.querySelector("#tSub").textContent);
+    ok(/Jornada de 40 h por semana \(cláusula 8ª\)/.test(exp2) && /Folga no domingo a cada 2 semanas para todos \(cláusula 14ª\)/.test(exp2) && /convenção coletiva: 40 h por semana/.test(exp2),
+      "convenção: 'Como esta escala foi montada' e o título citam a jornada e o domingo: " + exp2.slice(-300));
+    const quebra = await pv.evaluate(() => {
+      const J = window.__j40h, s = JSON.parse(JSON.stringify(J.state));
+      const id = s.equipe[0].id; ["A", "B"].forEach(w => { s.escalas["42"][w][id].dom = { tipo: "turno", inicio: "05:30", fim: "12:00" }; });
+      return J.mulheresSemDomingo(s, "42");
+    });
+    ok(quebra.length === 1 && quebra[0] === "Ana", "domingo para todos: alerta quem trabalha no domingo em A e B: " + JSON.stringify(quebra));
+    await pv.click("[data-cct=remover]");
+    const st4 = await pv.evaluate(() => { const J = window.__j40h, s = J.state; return { reg: s.regras, max: Math.max(...["A", "B"].flatMap(w => J.calcular(s, "42", w).pessoas.map(x => x.horas))) }; });
+    ok(JSON.stringify(st4.reg) === '{"domingoMulher":true}' && st4.max > 40 + 1e-9, "convenção: remover volta a jornada da lei (42 h) e tira o domingo para todos: " + JSON.stringify(st4));
     ok(!ev.length, "sem erro de JavaScript (29)" + (ev.length ? ": " + ev.join(" | ") : ""));
     await pv.close();
 
