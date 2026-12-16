@@ -125,6 +125,7 @@ Regras da escala (CLT, com a nova jornada):
 - Semana A e B: quem folga no fim de semana alterna entre as semanas, e elas se repetem A, B, A, B. Na virada (domingo de uma, segunda da outra) ninguém pode passar de 6 dias seguidos de trabalho nem ter menos de 11 h de descanso; o painel mede isso e põe em pontosForaDaLei.
 - "pessoas" em cada dia é quantas pessoas precisam estar trabalhando ao mesmo tempo enquanto o negócio está aberto.
 - Horas na grade: horasSemana é a semana na tela; horasMediaAeB é a média das semanas A e B. Quem pega um dia curto (ex.: domingo de 6,5 h) numa semana faz menos horas nela e mais na outra: compare horas entre pessoas pela horasMediaAeB, não pela semana. Horas iguais na média não são problema.
+- Convenção coletiva: quando regras.folgaNoDomingoACada2SemanasParaTodos é true, todo mundo (não só as mulheres) precisa folgar no domingo pelo menos 1 vez a cada 2 semanas; quando o contexto traz jornada menor da convenção, ela é o limite, não a da lei.
 - Custos: salário médio, custo total do funcionário (multiplicador sobre o salário) e adicional de hora extra.
 
 Você recebe o pedido do dono, os dados atuais e as métricas da escala que está na tela (horas sem cobertura, pontos fora da lei, custo das saídas). Devolva uma proposta completa: repita o que não muda e mude só o que o pedido pede.
